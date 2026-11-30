@@ -7,7 +7,6 @@ import { usePublicAgentProbeLatest } from "@/queries/public";
 import { parseTracerouteView } from "@/lib/traceroute";
 
 import {
-  buildLatencyChartSeries,
   buildLatencyStats,
   type ProbeTaskStats,
   PROBE_LINE_COLORS,
@@ -184,25 +183,6 @@ export function useProbeData(agentId: string) {
     probeSeriesQueries.map((q) => q.data),
   );
 
-  const latencySeriesByTaskId = React.useMemo(() => {
-    const map = new Map<string, ReturnType<typeof buildLatencyChartSeries>>();
-    for (const taskId of selectedProbeTaskIds) {
-      map.set(taskId, buildLatencyChartSeries(probeSeriesByTaskId.get(taskId)));
-    }
-    return map;
-  }, [probeSeriesByTaskId, selectedProbeTaskIds]);
-
-  const latencyChartData = React.useMemo(() => {
-    const timestamps = new Set<number>();
-    for (const taskId of selectedProbeTaskIds) {
-      const points = latencySeriesByTaskId.get(taskId) ?? [];
-      for (const point of points) timestamps.add(point.t);
-    }
-    return [...timestamps]
-      .sort((a, b) => a - b)
-      .map((t) => ({ t }));
-  }, [latencySeriesByTaskId, selectedProbeTaskIds]);
-
   const firstProbeSeriesError = React.useMemo(() => {
     for (const q of probeSeriesQueries) {
       if (q.isError) return q.error;
@@ -232,10 +212,9 @@ export function useProbeData(agentId: string) {
         key: taskId,
         name: record?.task.name ?? taskId.slice(0, 8),
         stroke: PROBE_LINE_COLORS[Math.max(0, colorIdx) % PROBE_LINE_COLORS.length]!,
-        data: latencySeriesByTaskId.get(taskId) ?? [],
       };
     });
-  }, [probeRecordByTaskId, selectedProbeTaskIds, latencySeriesByTaskId, latencyProbeResults]);
+  }, [probeRecordByTaskId, selectedProbeTaskIds, latencyProbeResults]);
 
   const latencyStatsByTaskId = React.useMemo(() => {
     const map = new Map<string, ProbeTaskStats>();
@@ -257,7 +236,7 @@ export function useProbeData(agentId: string) {
     setSelectedTraceTaskId,
     latencyWindow,
     setLatencyWindow,
-    latencyChartData,
+    latencySeriesByTaskId: probeSeriesByTaskId,
     latencyLines,
     latencyXTickFormatter,
     latencyStatsByTaskId,

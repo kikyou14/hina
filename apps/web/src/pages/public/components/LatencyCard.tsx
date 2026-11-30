@@ -16,21 +16,19 @@ import { ChartPlaceholder } from "@/components/charts/ChartPlaceholder";
 import type { TimeSeriesLineSpec } from "@/components/charts/TimeSeriesLineChart";
 import { useSiteConfig } from "@/components/SiteConfigProvider";
 import { Toggle } from "@/components/ui/toggle";
-import type { PublicAgentProbeLatestResponse } from "@/api/public";
+import type { PublicAgentProbeLatestResponse, PublicProbeSeriesResponse } from "@/api/public";
 import { getUserErrorMessage } from "@/lib/userErrors";
 
 import {
+  buildLatencyChartRows,
   EMPTY_PROBE_TASK_STATS,
-  type LatencySeriesPoint,
+  type LatencyChartRow,
   PROBE_LINE_COLORS,
   type ProbeTaskStats,
-  smoothLatencySeries,
 } from "../lib/latencyChart";
 import { formatLocalDateTime, formatMsNumber } from "../lib/chartHelpers";
-import { LATENCY_WINDOWS, type LatencyWindow } from "../lib/timeWindows";
+import { getLatencyWindowRangeMs, LATENCY_WINDOWS, type LatencyWindow } from "../lib/timeWindows";
 import { TimeRangeSelector } from "./MetricAreaChart";
-
-type LatencyLineSpec = TimeSeriesLineSpec & { data: readonly LatencySeriesPoint[] };
 
 function CustomTooltip({
   active,
@@ -38,7 +36,7 @@ function CustomTooltip({
   label,
 }: {
   active?: boolean;
-  payload?: Array<{ name: string; value: number | null; color: string }>;
+  payload?: Array<{ dataKey?: string | number; name: string; value: number | null; color: string }>;
   label?: number;
 }) {
   const { timezone } = useSiteConfig();
@@ -47,7 +45,7 @@ function CustomTooltip({
     <div className="rounded-lg border border-border bg-card/95 px-3 py-2 shadow-xl backdrop-blur-sm">
       <p className="mb-1.5 text-xs text-muted-foreground">{formatLocalDateTime(Number(label), timezone)}</p>
       {payload.map((entry) => (
-        <p key={entry.name} className="flex items-center gap-2 text-sm font-medium" style={{ color: entry.color }}>
+        <p key={entry.dataKey ?? entry.name} className="flex items-center gap-2 text-sm font-medium" style={{ color: entry.color }}>
           <span className="inline-block size-2 rounded-full" style={{ background: entry.color }} />
           {entry.name}: {typeof entry.value === "number" ? formatMsNumber(entry.value) : "-"}
         </p>
@@ -68,13 +66,13 @@ function readStoredSmooth(): boolean {
 }
 
 function LatencyLineChart(props: {
-  data: readonly { t: number }[];
-  lines: readonly LatencyLineSpec[];
+  data: readonly LatencyChartRow[];
+  lines: readonly TimeSeriesLineSpec[];
   xTickFormatter: (tsMs: number) => string;
 }) {
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <LineChart data={props.data as Array<{ t: number }>} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
+      <LineChart data={props.data as LatencyChartRow[]} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
         <CartesianGrid
           strokeDasharray="3 3"
           stroke="color-mix(in oklch, var(--color-muted-foreground) 8%, transparent)"
@@ -107,9 +105,8 @@ function LatencyLineChart(props: {
         {props.lines.map((l) => (
           <Line
             key={l.key}
-            data={l.data as Array<LatencySeriesPoint>}
             type="linear"
-            dataKey="value"
+            dataKey={l.key}
             stroke={l.stroke}
             strokeWidth={1.5}
             dot={false}
@@ -213,8 +210,8 @@ export type LatencyCardProps = {
   setSelectedProbeTaskIds: React.Dispatch<React.SetStateAction<string[]>>;
   latencyWindow: LatencyWindow;
   setLatencyWindow: React.Dispatch<React.SetStateAction<LatencyWindow>>;
-  latencyChartData: readonly { t: number }[];
-  latencyLines: readonly LatencyLineSpec[];
+  latencySeriesByTaskId: ReadonlyMap<string, PublicProbeSeriesResponse>;
+  latencyLines: readonly TimeSeriesLineSpec[];
   latencyXTickFormatter: (tsMs: number) => string;
   latencyStatsByTaskId: ReadonlyMap<string, ProbeTaskStats>;
   latencySeriesLoading: boolean;
@@ -331,7 +328,7 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     setSelectedProbeTaskIds,
     latencyWindow,
     setLatencyWindow,
-    latencyChartData,
+    latencySeriesByTaskId,
     latencyLines,
     latencyXTickFormatter,
     latencyStatsByTaskId,
@@ -339,12 +336,15 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     firstProbeSeriesError,
   } = props;
 
-  const displayLines = React.useMemo(
+  const latencyChartData = React.useMemo(
     () =>
-      smooth
-        ? latencyLines.map((line) => ({ ...line, data: smoothLatencySeries(line.data) }))
-        : latencyLines,
-    [latencyLines, smooth],
+      buildLatencyChartRows(
+        selectedProbeTaskIds,
+        latencySeriesByTaskId,
+        getLatencyWindowRangeMs(latencyWindow),
+        { smooth },
+      ),
+    [selectedProbeTaskIds, latencySeriesByTaskId, latencyWindow, smooth],
   );
 
   const renderContent = (): React.ReactNode => {
@@ -377,7 +377,7 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     return (
       <MemoLatencyLineChart
         data={latencyChartData}
-        lines={displayLines}
+        lines={latencyLines}
         xTickFormatter={latencyXTickFormatter}
       />
     );

@@ -6,8 +6,10 @@ import { getLatencyWindowRangeMs } from "./timeWindows";
 export type LatencySeriesPoint = {
   t: number;
   value: number | null;
-  gap?: true;
 };
+
+/** One shared time bucket of the latency chart, keyed by task id. */
+export type LatencyChartRow = { t: number } & Record<string, number | null>;
 
 export type ProbeTaskStats = {
   median: number | null;
@@ -37,6 +39,13 @@ export const EMPTY_PROBE_TASK_STATS: ProbeTaskStats = {
 const RAW_PROBE_MAX_POINTS = 50_000;
 const ROLLUP_PROBE_MAX_POINTS = 20_000;
 
+// Roughly one bucket per pixel or less on a typical chart width.
+const CHART_TARGET_BUCKETS = 600;
+// Keeps one slow task from collapsing a short window into a handful of points.
+const CHART_MIN_BUCKETS = 60;
+// Samples further apart than this many intervals mean the probe stopped: the line breaks.
+const OUTAGE_GAP_INTERVALS = 2;
+
 function medianOfSorted(sorted: readonly number[]): number {
   if (sorted.length === 0) return 0;
   const mid = sorted.length >> 1;
@@ -54,46 +63,6 @@ export function computeMedianIntervalMs(timestamps: readonly number[]): number |
   deltas.sort((a, b) => a - b);
   const median = medianOfSorted(deltas);
   return median > 0 ? median : null;
-}
-
-function insertGapMarkers<T extends { t: number }>(
-  points: readonly T[],
-  knownIntervalMs: number | null,
-  mkNull: (t: number) => T,
-): T[] {
-  if (points.length < 2) return [...points];
-
-  let intervalMs = knownIntervalMs;
-  if (intervalMs === null) {
-    const deltas: number[] = [];
-    for (let i = 1; i < points.length; i += 1) {
-      deltas.push(points[i]!.t - points[i - 1]!.t);
-    }
-    deltas.sort((a, b) => a - b);
-    intervalMs = medianOfSorted(deltas);
-  }
-
-  if (intervalMs <= 0) return [...points];
-
-  const gapThreshold = intervalMs * 2;
-  const result: T[] = [points[0]!];
-
-  for (let i = 1; i < points.length; i += 1) {
-    if (points[i]!.t - points[i - 1]!.t > gapThreshold) {
-      result.push(mkNull(points[i - 1]!.t + intervalMs));
-    }
-    result.push(points[i]!);
-  }
-
-  return result;
-}
-
-export function buildLatencySeries(
-  points: readonly LatencySeriesPoint[],
-  knownIntervalMs: number | null,
-): LatencySeriesPoint[] {
-  if (points.length === 0) return [];
-  return insertGapMarkers(points, knownIntervalMs, (t) => ({ t, value: null, gap: true }));
 }
 
 export function smoothLatencySeries(
@@ -161,20 +130,168 @@ export function resolveLatencyQueryPolicy(
   }
 }
 
-export function buildLatencyChartSeries(series: PublicProbeSeriesResponse | undefined): LatencySeriesPoint[] {
-  if (!series || series.ok !== true) return [];
+type LatencyColumn = {
+  key: string;
+  samples: LatencySeriesPoint[];
+  intervalMs: number | null;
+};
+
+type LatencyBucket = { index: number; sum: number; count: number; firstT: number; lastT: number };
+
+function toLatencyColumn(key: string, series: PublicProbeSeriesResponse): LatencyColumn | null {
+  if (series.ok !== true || series.points.length === 0) return null;
 
   if (series.tier === "raw") {
-    return buildLatencySeries(
-      series.points.map((point) => ({ t: point.t, value: point.ok ? point.latMs : null })),
-      computeMedianIntervalMs(series.points.map((point) => point.t)),
-    );
+    const medianMs = computeMedianIntervalMs(series.points.map((point) => point.t));
+    return {
+      key,
+      samples: series.points.map((point) => ({ t: point.t, value: point.ok ? point.latMs : null })),
+      // Probe intervals are whole seconds; rounding drops the scheduling jitter in timestamps.
+      intervalMs: medianMs === null ? null : Math.max(1000, Math.round(medianMs / 1000) * 1000),
+    };
   }
 
-  return buildLatencySeries(
-    series.points.map((point) => ({ t: point.t, value: point.latAvgMs })),
-    series.intervalSec * 1000,
+  return {
+    key,
+    samples: series.points.map((point) => ({ t: point.t, value: point.latAvgMs })),
+    intervalMs: series.intervalSec * 1000,
+  };
+}
+
+function resolveBucketMs(windowMs: number, minIntervalMs: number, maxIntervalMs: number): number {
+  const targetMs = windowMs / CHART_TARGET_BUCKETS;
+  if (maxIntervalMs === 0) return targetMs;
+  // A whole multiple of the slowest interval puts at least one sample of every task in each
+  // bucket, so no task leaves buckets empty.
+  const alignedMs = Math.ceil(targetMs / maxIntervalMs) * maxIntervalMs;
+  // Narrower buckets keep one slow task from coarsening faster ones, but never go below the
+  // fastest source: that would only interpolate points between its real samples.
+  const capMs = Math.max(windowMs / CHART_MIN_BUCKETS, minIntervalMs);
+  if (alignedMs <= capMs) return alignedMs;
+  // Split the slowest interval into whole-millisecond buckets that divide it evenly, so its
+  // samples keep a fixed spacing and hourly rollups stay on bucket starts. Whole milliseconds also
+  // keep the bucket index arithmetic exact: a fractional width can round startMs past firstT.
+  let parts = Math.floor(maxIntervalMs / capMs);
+  while (parts > 1 && maxIntervalMs % parts !== 0) parts -= 1;
+  return maxIntervalMs / parts;
+}
+
+function aggregateBuckets(
+  samples: readonly LatencySeriesPoint[],
+  startMs: number,
+  bucketMs: number,
+): LatencyBucket[] {
+  const buckets: LatencyBucket[] = [];
+  for (const sample of samples) {
+    const index = Math.floor((sample.t - startMs) / bucketMs);
+    let bucket = buckets.at(-1);
+    if (bucket?.index !== index) {
+      bucket = { index, sum: 0, count: 0, firstT: sample.t, lastT: sample.t };
+      buckets.push(bucket);
+    }
+    bucket.lastT = sample.t;
+    if (sample.value !== null) {
+      bucket.sum += sample.value;
+      bucket.count += 1;
+    }
+  }
+  return buckets;
+}
+
+// Smooths the task's real bucket values, never bridged ones. An outage takes one empty slot in
+// the window, as a missed probe would, so the levels on either side are not blended.
+function smoothBucketValues(
+  buckets: readonly LatencyBucket[],
+  values: readonly (number | null)[],
+  outageBefore: readonly boolean[],
+): (number | null)[] {
+  const points: LatencySeriesPoint[] = [];
+  const positions: number[] = [];
+  for (let i = 0; i < buckets.length; i += 1) {
+    if (outageBefore[i]) points.push({ t: buckets[i - 1]!.lastT, value: null });
+    positions.push(points.length);
+    points.push({ t: buckets[i]!.firstT, value: values[i] });
+  }
+  const smoothed = smoothLatencySeries(points);
+  return positions.map((position) => smoothed[position]!.value);
+}
+
+function fillLatencyColumn(
+  rows: LatencyChartRow[],
+  column: LatencyColumn,
+  startMs: number,
+  bucketMs: number,
+  smooth: boolean,
+): void {
+  const buckets = aggregateBuckets(column.samples, startMs, bucketMs);
+  const toleranceMs = OUTAGE_GAP_INTERVALS * (column.intervalMs ?? 0);
+  const outageBefore = buckets.map(
+    (bucket, i) => i > 0 && bucket.firstT - buckets[i - 1]!.lastT > toleranceMs,
   );
+  const means = buckets.map((bucket) => (bucket.count > 0 ? bucket.sum / bucket.count : null));
+  const values = smooth ? smoothBucketValues(buckets, means, outageBefore) : means;
+
+  for (let i = 0; i < buckets.length; i += 1) {
+    const bucket = buckets[i]!;
+    const value = values[i];
+    rows[bucket.index]![column.key] = value;
+
+    // Bridge buckets this task skipped (a missed probe, or an interval wider than the bucket)
+    // with the line it draws anyway; an outage stays a break.
+    const from = i > 0 && !outageBefore[i] ? values[i - 1] : null;
+    if (from !== null && value !== null) {
+      const fromIndex = buckets[i - 1]!.index;
+      const span = bucket.index - fromIndex;
+      for (let step = 1; step < span; step += 1) {
+        rows[fromIndex + step]![column.key] = from + ((value - from) * step) / span;
+      }
+    }
+  }
+}
+
+/**
+ * Resamples every task onto one shared grid of time buckets. Lines then share x positions, so
+ * the tooltip shows every task at the hovered time, and dense series are averaged down.
+ * Smoothing runs on each task's real buckets before the buckets it skipped are bridged.
+ */
+export function buildLatencyChartRows(
+  keys: readonly string[],
+  seriesByKey: ReadonlyMap<string, PublicProbeSeriesResponse>,
+  windowMs: number,
+  { smooth = false }: { smooth?: boolean } = {},
+): LatencyChartRow[] {
+  const columns: LatencyColumn[] = [];
+  for (const key of keys) {
+    const series = seriesByKey.get(key);
+    const column = series ? toLatencyColumn(key, series) : null;
+    if (column) columns.push(column);
+  }
+  if (columns.length === 0) return [];
+
+  let minIntervalMs = Infinity;
+  let maxIntervalMs = 0;
+  let firstT = Infinity;
+  let lastT = -Infinity;
+  for (const column of columns) {
+    if (column.intervalMs !== null) {
+      minIntervalMs = Math.min(minIntervalMs, column.intervalMs);
+      maxIntervalMs = Math.max(maxIntervalMs, column.intervalMs);
+    }
+    firstT = Math.min(firstT, column.samples[0]!.t);
+    lastT = Math.max(lastT, column.samples[column.samples.length - 1]!.t);
+  }
+
+  const bucketMs = resolveBucketMs(windowMs, minIntervalMs, maxIntervalMs);
+  // Epoch-aligned buckets line up with hourly rollup starts.
+  const startMs = Math.floor(firstT / bucketMs) * bucketMs;
+  const rowCount = Math.floor((lastT - startMs) / bucketMs) + 1;
+  const rows = Array.from({ length: rowCount }, (_, index) => {
+    const row: LatencyChartRow = { t: startMs + index * bucketMs };
+    for (const key of keys) row[key] = null;
+    return row;
+  });
+  for (const column of columns) fillLatencyColumn(rows, column, startMs, bucketMs, smooth);
+  return rows;
 }
 
 export function buildLatencyStats(series: PublicProbeSeriesResponse | undefined): ProbeTaskStats {

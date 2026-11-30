@@ -208,7 +208,7 @@ export function PublicAgentPage() {
               setSelectedProbeTaskIds={probe.setSelectedProbeTaskIds}
               latencyWindow={probe.latencyWindow}
               setLatencyWindow={probe.setLatencyWindow}
-              latencyChartData={probe.latencyChartData}
+              latencySeriesByTaskId={probe.latencySeriesByTaskId}
               latencyLines={probe.latencyLines}
               latencyXTickFormatter={probe.latencyXTickFormatter}
               latencyStatsByTaskId={probe.latencyStatsByTaskId}

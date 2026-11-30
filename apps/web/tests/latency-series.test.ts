@@ -1,51 +1,361 @@
 import { describe, expect, test } from "bun:test";
 
+import type { PublicProbeSeriesResponse } from "../src/api/public";
 import {
-  buildLatencySeries,
+  buildLatencyChartRows,
   computeMedianIntervalMs,
+  type LatencyChartRow,
   type LatencySeriesPoint,
   smoothLatencySeries,
 } from "../src/pages/public/lib/latencyChart";
-describe("buildLatencySeries", () => {
-  test("preserves explicit null samples as breakpoints", () => {
-    expect(
-      buildLatencySeries(
-        [
-          { t: 0, value: 12 },
-          { t: 60_000, value: null },
-          { t: 120_000, value: 18 },
-        ],
-        60_000,
-      ),
-    ).toEqual([
-      { t: 0, value: 12 },
-      { t: 60_000, value: null },
-      { t: 120_000, value: 18 },
-    ]);
-  });
-
-  test("inserts a null marker when samples skip more than two intervals", () => {
-    expect(
-      buildLatencySeries(
-        [
-          { t: 0, value: 10 },
-          { t: 60_000, value: 20 },
-          { t: 240_000, value: 40 },
-        ],
-        60_000,
-      ),
-    ).toEqual([
-      { t: 0, value: 10 },
-      { t: 60_000, value: 20 },
-      { t: 120_000, value: null, gap: true },
-      { t: 240_000, value: 40 },
-    ]);
-  });
-});
 
 describe("computeMedianIntervalMs", () => {
   test("uses the median spacing for irregular raw samples", () => {
     expect(computeMedianIntervalMs([0, 60_000, 120_000, 360_000, 420_000])).toBe(60_000);
+  });
+});
+
+const SECOND_MS = 1_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 3_600_000;
+// Midnight UTC, so minute and hour buckets start exactly here.
+const BASE_MS = Date.UTC(2026, 10, 30);
+
+type RawPoint = { t: number; latMs: number | null };
+
+function rawSeries(taskId: string, points: readonly RawPoint[]): PublicProbeSeriesResponse {
+  return {
+    ok: true,
+    tier: "raw",
+    intervalSec: null,
+    agentId: "agent",
+    taskId,
+    fromMs: 0,
+    toMs: 0,
+    maxPoints: 50_000,
+    points: points.map(({ t, latMs }) => ({
+      t,
+      ok: latMs !== null,
+      latMs,
+      lossPct: null,
+      jitterMs: null,
+    })),
+  };
+}
+
+function hourlySeries(
+  taskId: string,
+  points: ReadonlyArray<{ t: number; latAvgMs: number }>,
+): PublicProbeSeriesResponse {
+  return {
+    ok: true,
+    tier: "hourly",
+    intervalSec: 3600,
+    agentId: "agent",
+    taskId,
+    fromMs: 0,
+    toMs: 0,
+    maxPoints: 20_000,
+    points: points.map(({ t, latAvgMs }) => ({
+      t,
+      samples: 60,
+      okSamples: 60,
+      latSamples: 60,
+      latAvgMs,
+      latMinMs: latAvgMs,
+      latMaxMs: latAvgMs,
+      lossSamples: 0,
+      lossAvgPct: null,
+      lossMaxPct: null,
+      jitSamples: 0,
+      jitAvgMs: null,
+      jitMaxMs: null,
+    })),
+  };
+}
+
+function everyInterval(
+  fromMs: number,
+  toMs: number,
+  intervalMs: number,
+  latMs: (t: number) => number | null,
+): RawPoint[] {
+  const points: RawPoint[] = [];
+  for (let t = fromMs; t < toMs; t += intervalMs) points.push({ t, latMs: latMs(t) });
+  return points;
+}
+
+function columnOf(rows: readonly LatencyChartRow[], key: string): Array<number | null> {
+  return rows.map((row) => row[key] ?? null);
+}
+
+describe("buildLatencyChartRows", () => {
+  test("puts tasks with different intervals and phases on shared rows", () => {
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(BASE_MS + 3_217, BASE_MS + HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "sg",
+        rawSeries(
+          "sg",
+          everyInterval(BASE_MS + 41_503, BASE_MS + HOUR_MS, MINUTE_MS, () => 70),
+        ),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, HOUR_MS);
+    expect(rows.map((row) => row.t)).toEqual(
+      Array.from({ length: 60 }, (_, index) => BASE_MS + index * MINUTE_MS),
+    );
+    expect(rows.every((row) => row.hk === 20 && row.sg === 70)).toBe(true);
+  });
+
+  test("averages a bucket and ignores failed probes in it", () => {
+    const hkLatencies = [10, 20, null, 30, 40, 50, null, null, null, null, null, null];
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          hkLatencies.map((latMs, index) => ({ t: BASE_MS + index * 10 * SECOND_MS, latMs })),
+        ),
+      ],
+      [
+        "sg",
+        rawSeries("sg", [
+          { t: BASE_MS + 5 * SECOND_MS, latMs: 70 },
+          { t: BASE_MS + MINUTE_MS + 5 * SECOND_MS, latMs: 71 },
+        ]),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, HOUR_MS);
+    expect(columnOf(rows, "hk")).toEqual([30, null]);
+    expect(columnOf(rows, "sg")).toEqual([70, 71]);
+  });
+
+  test("bridges a single missed probe but breaks the line on an outage", () => {
+    const minuteOf = (t: number) => Math.floor((t - BASE_MS) / MINUTE_MS);
+    const points = everyInterval(
+      BASE_MS + 5 * SECOND_MS,
+      BASE_MS + HOUR_MS,
+      MINUTE_MS,
+      (t) => 100 + minuteOf(t),
+    ).filter(({ t }) => minuteOf(t) !== 10 && (minuteOf(t) < 30 || minuteOf(t) > 34));
+    const rows = buildLatencyChartRows(["sg"], new Map([["sg", rawSeries("sg", points)]]), HOUR_MS);
+    const values = columnOf(rows, "sg");
+    expect(values.slice(9, 12)).toEqual([109, 110, 111]);
+    expect(values.slice(29, 36)).toEqual([129, null, null, null, null, null, 135]);
+  });
+
+  test("keeps whole-hour rows for hourly rollups", () => {
+    const series = new Map([
+      [
+        "sg",
+        hourlySeries("sg", [
+          { t: BASE_MS, latAvgMs: 70 },
+          { t: BASE_MS + HOUR_MS, latAvgMs: 72 },
+          { t: BASE_MS + 2 * HOUR_MS, latAvgMs: 74 },
+        ]),
+      ],
+      [
+        "bj",
+        hourlySeries("bj", [
+          { t: BASE_MS + HOUR_MS, latAvgMs: 190 },
+          { t: BASE_MS + 2 * HOUR_MS, latAvgMs: 195 },
+        ]),
+      ],
+    ]);
+    expect(buildLatencyChartRows(["sg", "bj"], series, 7 * 24 * HOUR_MS)).toEqual([
+      { t: BASE_MS, sg: 70, bj: null },
+      { t: BASE_MS + HOUR_MS, sg: 72, bj: 190 },
+      { t: BASE_MS + 2 * HOUR_MS, sg: 74, bj: 195 },
+    ]);
+  });
+
+  test("keeps a slow task from collapsing a short window", () => {
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(BASE_MS, BASE_MS + HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "slow",
+        rawSeries(
+          "slow",
+          everyInterval(
+            BASE_MS,
+            BASE_MS + HOUR_MS,
+            5 * MINUTE_MS,
+            (t) => 100 + (t - BASE_MS) / MINUTE_MS,
+          ),
+        ),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "slow"], series, HOUR_MS);
+    expect(rows).toHaveLength(60);
+    expect(rows[1]!.t - rows[0]!.t).toBe(MINUTE_MS);
+    expect(columnOf(rows, "slow").slice(0, 6)).toEqual([100, 101, 102, 103, 104, 105]);
+  });
+
+  test("keeps a null entry for selected tasks without data", () => {
+    expect(buildLatencyChartRows(["sg"], new Map(), HOUR_MS)).toEqual([]);
+    const series = new Map([["sg", rawSeries("sg", [{ t: BASE_MS, latMs: 70 }])]]);
+    expect(buildLatencyChartRows(["sg", "missing"], series, HOUR_MS)).toEqual([
+      { t: BASE_MS, sg: 70, missing: null },
+    ]);
+  });
+
+  test("never cuts buckets finer than the fastest source", () => {
+    const hours = [0, 1, 2, 3];
+    const hourly = new Map([
+      [
+        "sg",
+        hourlySeries(
+          "sg",
+          hours.map((hour) => ({ t: BASE_MS + hour * HOUR_MS, latAvgMs: 70 + hour })),
+        ),
+      ],
+    ]);
+    expect(buildLatencyChartRows(["sg"], hourly, 24 * HOUR_MS)).toEqual(
+      hours.map((hour) => ({ t: BASE_MS + hour * HOUR_MS, sg: 70 + hour })),
+    );
+
+    const slow = new Map([
+      [
+        "slow",
+        rawSeries(
+          "slow",
+          everyInterval(BASE_MS, BASE_MS + HOUR_MS, 5 * MINUTE_MS, () => 100),
+        ),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["slow"], slow, HOUR_MS);
+    expect(rows).toHaveLength(12);
+    expect(rows[1]!.t - rows[0]!.t).toBe(5 * MINUTE_MS);
+  });
+
+  test("keeps hourly rollups on bucket starts next to raw data", () => {
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(BASE_MS, BASE_MS + 2 * HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "sg",
+        hourlySeries("sg", [
+          { t: BASE_MS, latAvgMs: 70 },
+          { t: BASE_MS + HOUR_MS, latAvgMs: 80 },
+        ]),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, 24 * HOUR_MS);
+    expect(rows.map((row) => row.t - BASE_MS)).toEqual([0, 30, 60, 90].map((m) => m * MINUTE_MS));
+    expect(columnOf(rows, "sg")).toEqual([70, 75, 80, null]);
+  });
+
+  test("keeps buckets whole milliseconds when the slowest interval does not split evenly", () => {
+    // 206 s splits into three buckets only as 68666.67 ms. Starting on a whole multiple of 206 s,
+    // that width rounded the grid start past the first sample, which then indexed row -1.
+    const startMs = 8_718_431 * 206 * SECOND_MS;
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(startMs, startMs + HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "slow",
+        rawSeries(
+          "slow",
+          everyInterval(startMs, startMs + HOUR_MS, 206 * SECOND_MS, () => 100),
+        ),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "slow"], series, HOUR_MS);
+    expect(rows.map((row) => row.t - startMs)).toEqual(
+      Array.from({ length: 35 }, (_, i) => i * 103 * SECOND_MS),
+    );
+  });
+
+  test("smooths a slow task on its real samples before bridging", () => {
+    // A one-sample spike in a 5 minute task, drawn on 1 minute buckets next to a 10 s task.
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(BASE_MS, BASE_MS + HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "slow",
+        rawSeries(
+          "slow",
+          everyInterval(BASE_MS, BASE_MS + HOUR_MS, 5 * MINUTE_MS, (t) =>
+            t === BASE_MS + 25 * MINUTE_MS ? 1000 : 10,
+          ),
+        ),
+      ],
+    ]);
+    const raw = columnOf(buildLatencyChartRows(["hk", "slow"], series, HOUR_MS), "slow");
+    expect(raw[24]).toBe(802);
+    const smoothed = columnOf(
+      buildLatencyChartRows(["hk", "slow"], series, HOUR_MS, { smooth: true }),
+      "slow",
+    );
+    expect(smoothed.slice(0, 56).every((value) => value === 10)).toBe(true);
+  });
+
+  test("keeps an outage out of the smoothing window", () => {
+    // The straggler before the outage has too few valid neighbors and must not take the level
+    // that only resumes after the outage.
+    const points = (
+      [
+        [0, 10],
+        [1, 10],
+        [2, null],
+        [3, null],
+        [4, 10],
+        [15, 500],
+        [16, 500],
+        [17, 500],
+        [18, 500],
+        [19, 500],
+      ] as const
+    ).map(([minute, latMs]) => ({ t: BASE_MS + minute * MINUTE_MS + 5 * SECOND_MS, latMs }));
+    const rows = buildLatencyChartRows(
+      ["sg"],
+      new Map([["sg", rawSeries("sg", points)]]),
+      HOUR_MS,
+      {
+        smooth: true,
+      },
+    );
+    expect(columnOf(rows, "sg")).toEqual([
+      10,
+      10,
+      null,
+      null,
+      null,
+      ...Array.from({ length: 10 }, () => null),
+      500,
+      500,
+      500,
+      500,
+      500,
+    ]);
   });
 });
 
@@ -134,7 +444,7 @@ describe("smoothLatencySeries", () => {
     // tie-break keeps each side at its own level instead of blending them.
     // The failure-flanked straggler before the gap merges into the outage.
     const left = makeSeries([10, 10, null, null, 10]);
-    const gapMarker: LatencySeriesPoint = { t: 5_000, value: null, gap: true };
+    const gapMarker: LatencySeriesPoint = { t: 5_000, value: null };
     const right = makeSeries([500, 500, 500, 500, 500], 60_000);
     const output = smoothLatencySeries([...left, gapMarker, ...right]);
     expect(valuesOf(output)).toEqual([10, 10, null, null, null, null, 500, 500, 500, 500, 500]);
@@ -151,28 +461,10 @@ describe("smoothLatencySeries", () => {
     // The marker occupies a window slot without contributing a value; it must
     // not shield the preceding spike from the samples across the outage.
     const left = makeSeries([10, 10, 1000]);
-    const gapMarker: LatencySeriesPoint = { t: 3_000, value: null, gap: true };
+    const gapMarker: LatencySeriesPoint = { t: 3_000, value: null };
     const right = makeSeries([10, 10, 10, 10], 60_000);
     const output = smoothLatencySeries([...left, gapMarker, ...right]);
     expect(valuesOf(output)).toEqual([10, 10, 10, null, 10, 10, 10, 10]);
-  });
-
-  test("smooths a spike before a short gap that only the marker reveals", () => {
-    // Real gap of exactly 3 intervals: the marker sits 1 interval after the
-    // last sample before the outage and still takes part in the window.
-    const series = buildLatencySeries(
-      [
-        { t: 0, value: 10 },
-        { t: 1_000, value: 10 },
-        { t: 2_000, value: 1000 },
-        { t: 5_000, value: 10 },
-        { t: 6_000, value: 10 },
-        { t: 7_000, value: 10 },
-      ],
-      1_000,
-    );
-    const output = smoothLatencySeries(series);
-    expect(valuesOf(output)).toEqual([10, 10, 10, null, 10, 10, 10]);
   });
 
   test("nulls an isolated success surrounded by failed probes", () => {
@@ -204,7 +496,7 @@ describe("smoothLatencySeries", () => {
     // First probe after an outage often carries an elevated latency; it must
     // be judged against neighbors across the gap instead of passing through.
     const left = makeSeries([10, 10]);
-    const gapMarker: LatencySeriesPoint = { t: 2_000, value: null, gap: true };
+    const gapMarker: LatencySeriesPoint = { t: 2_000, value: null };
     const right = makeSeries([1000, 10, 10], 60_000);
     const output = smoothLatencySeries([...left, gapMarker, ...right]);
     expect(valuesOf(output)).toEqual([10, 10, null, 10, 10, 10]);
