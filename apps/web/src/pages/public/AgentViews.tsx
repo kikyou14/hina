@@ -1,17 +1,17 @@
-import * as React from "react";
-import { Link } from "react-router-dom";
-import { useTranslation } from "react-i18next";
-import { HugeiconsIcon } from "@hugeicons/react";
 import { Timer01Icon, Calendar } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
+import * as React from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import type { PublicAgentSummary, PublicAgentTraffic } from "@/api/public";
 import { CountryFlag } from "@/components/CountryFlag";
 import { CyclingText } from "@/components/CyclingText";
-import { useSiteConfig } from "@/components/SiteConfigProvider";
 import { OsIcon } from "@/components/OsIcon";
-import { TagBadge } from "@/components/TagBadge";
 import { ResourceBar, MiniBar } from "@/components/ResourceBar";
-import { formatBytes, formatRateBytesPerSec, formatOsShort } from "@/lib/format";
+import { useSiteConfig } from "@/components/SiteConfigProvider";
+import { TagBadge } from "@/components/TagBadge";
+import { useNowValue } from "@/hooks/useNowTicker";
 import {
   computeStaticAgentMetrics,
   computeAgentUptime,
@@ -20,7 +20,7 @@ import {
   getAgentExpiryDays,
   computeDaysUntilReset,
 } from "@/lib/agentMetrics";
-import { useNowValue } from "@/hooks/useNowTicker";
+import { formatBytes, formatRateBytesPerSec, formatOsShort } from "@/lib/format";
 
 const TRAFFIC_CYCLE_INTERVAL_MS = 4000;
 
@@ -195,12 +195,12 @@ export const AgentCard = React.memo(function AgentCard({ a }: { a: PublicAgentSu
   const tags = a.tags;
 
   return (
-    <div className="hina-agent-card flex flex-col rounded-lg border bg-card p-4 transition-colors hover:bg-accent/5">
+    <div className="hina-agent-card bg-card hover:bg-accent/5 flex flex-col rounded-lg border p-4 transition-colors">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <CountryFlag code={s.countryCode} className="text-base" />
           <Link
-            className="truncate font-semibold leading-tight hover:underline"
+            className="truncate leading-tight font-semibold hover:underline"
             to={`/agents/${a.id}`}
           >
             {a.name}
@@ -209,7 +209,7 @@ export const AgentCard = React.memo(function AgentCard({ a }: { a: PublicAgentSu
             className={`inline-block h-2 w-2 shrink-0 rounded-full ${a.status.online ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
           />
         </div>
-        <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+        <div className="text-muted-foreground flex shrink-0 items-center gap-1 text-xs">
           <OsIcon os={a.system.os} className="size-3" />
           {formatOsShort(a.system.os)}
         </div>
@@ -230,9 +230,15 @@ export const AgentCard = React.memo(function AgentCard({ a }: { a: PublicAgentSu
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
-        <span><span className="font-sans">↑ </span>{formatRateBytesPerSec(s.txRate)}</span>
-        <span><span className="font-sans">↓ </span>{formatRateBytesPerSec(s.rxRate)}</span>
+      <div className="text-muted-foreground mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
+        <span>
+          <span className="font-sans">↑ </span>
+          {formatRateBytesPerSec(s.txRate)}
+        </span>
+        <span>
+          <span className="font-sans">↓ </span>
+          {formatRateBytesPerSec(s.rxRate)}
+        </span>
         <span className="inline-flex items-center gap-1">
           <HugeiconsIcon icon={Timer01Icon} strokeWidth={2} className="size-3" />
           <AgentUptimeDays a={a} />
@@ -240,7 +246,7 @@ export const AgentCard = React.memo(function AgentCard({ a }: { a: PublicAgentSu
         <AgentExpiryInfo a={a} inline />
       </div>
 
-      {(s.pricingLabel || tags.length > 0) ? (
+      {s.pricingLabel || tags.length > 0 ? (
         <div className="mt-3 border-t pt-2">
           <div className="flex flex-wrap gap-1">
             {s.pricingLabel ? <PricingBadge label={s.pricingLabel} /> : null}
@@ -262,23 +268,23 @@ export const AgentListRow = React.memo(function AgentListRow({ a }: { a: PublicA
 
   return (
     <div
-      className={`${AGENT_LIST_GRID_CLASS} border-b px-4 py-2.5 transition-colors hover:bg-accent/5`}
+      className={`${AGENT_LIST_GRID_CLASS} hover:bg-accent/5 border-b px-4 py-2.5 transition-colors`}
     >
       <div className="min-w-0 overflow-hidden">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <CountryFlag code={s.countryCode} className="text-sm" />
           <span
             className={`inline-block h-2 w-2 shrink-0 rounded-full ${a.status.online ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
           />
           <Link
-            className="truncate text-sm font-semibold leading-tight hover:underline"
+            className="truncate text-sm leading-tight font-semibold hover:underline"
             to={`/agents/${a.id}`}
           >
             {a.name}
           </Link>
         </div>
         {subtitle ? (
-          <div className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+          <div className="text-muted-foreground mt-0.5 flex items-center gap-1 truncate text-[11px]">
             <OsIcon os={a.system.os} className="size-3 shrink-0" />
             {subtitle}
           </div>
@@ -292,19 +298,25 @@ export const AgentListRow = React.memo(function AgentListRow({ a }: { a: PublicA
         <MiniBar label={t("publicAgents.card.traffic")} pct={s.trafficPct} showLabel={false} />
       </div>
 
-      <div className="min-w-0 font-mono text-xs text-muted-foreground">
-        <div><span className="font-sans">↑ </span>{formatRateBytesPerSec(s.txRate)}</div>
-        <div><span className="font-sans">↓ </span>{formatRateBytesPerSec(s.rxRate)}</div>
+      <div className="text-muted-foreground min-w-0 font-mono text-xs">
+        <div>
+          <span className="font-sans">↑ </span>
+          {formatRateBytesPerSec(s.txRate)}
+        </div>
+        <div>
+          <span className="font-sans">↓ </span>
+          {formatRateBytesPerSec(s.rxRate)}
+        </div>
       </div>
 
-      <div className="min-w-0 text-xs text-muted-foreground">
+      <div className="text-muted-foreground min-w-0 text-xs">
         <div className="flex items-center gap-1">
           <HugeiconsIcon icon={Timer01Icon} strokeWidth={2} className="size-3" />
           <AgentUptime a={a} />
         </div>
       </div>
 
-      <div className="min-w-0 text-xs text-muted-foreground">
+      <div className="text-muted-foreground min-w-0 text-xs">
         <AgentExpiryInfo a={a} inline={false} />
       </div>
 
@@ -324,7 +336,7 @@ export function AgentListHeader() {
   const { t } = useTranslation();
   return (
     <div
-      className={`${AGENT_LIST_GRID_CLASS} sticky top-0 z-10 rounded-t-lg border-b bg-muted/70 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground backdrop-blur`}
+      className={`${AGENT_LIST_GRID_CLASS} bg-muted/70 text-muted-foreground sticky top-0 z-10 rounded-t-lg border-b px-4 py-2 text-xs font-medium tracking-wide uppercase backdrop-blur`}
     >
       <div className="min-w-0">{t("publicAgents.table.name")}</div>
       <div className="grid min-w-0 grid-cols-4 gap-3">
@@ -350,7 +362,7 @@ export const AgentListRowCompact = React.memo(function AgentListRowCompact({
   const s = computeStaticAgentMetrics(a);
 
   return (
-    <div className="border-b px-4 py-3 transition-colors hover:bg-accent/5">
+    <div className="hover:bg-accent/5 border-b px-4 py-3 transition-colors">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <CountryFlag code={s.countryCode} className="text-sm" />
@@ -358,13 +370,13 @@ export const AgentListRowCompact = React.memo(function AgentListRowCompact({
             className={`inline-block h-2 w-2 shrink-0 rounded-full ${a.status.online ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
           />
           <Link
-            className="truncate text-sm font-semibold leading-tight hover:underline"
+            className="truncate text-sm leading-tight font-semibold hover:underline"
             to={`/agents/${a.id}`}
           >
             {a.name}
           </Link>
         </div>
-        <div className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+        <div className="text-muted-foreground flex shrink-0 items-center gap-1 text-[11px]">
           <OsIcon os={a.system.os} className="size-3" />
           {formatOsShort(a.system.os)}
         </div>
@@ -377,9 +389,15 @@ export const AgentListRowCompact = React.memo(function AgentListRowCompact({
         <MiniBar label={t("publicAgents.card.traffic")} pct={s.trafficPct} />
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
-        <span><span className="font-sans">↑ </span>{formatRateBytesPerSec(s.txRate)}</span>
-        <span><span className="font-sans">↓ </span>{formatRateBytesPerSec(s.rxRate)}</span>
+      <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs">
+        <span>
+          <span className="font-sans">↑ </span>
+          {formatRateBytesPerSec(s.txRate)}
+        </span>
+        <span>
+          <span className="font-sans">↓ </span>
+          {formatRateBytesPerSec(s.rxRate)}
+        </span>
         <span className="inline-flex items-center gap-1">
           <HugeiconsIcon icon={Timer01Icon} strokeWidth={2} className="size-3" />
           <AgentUptime a={a} />

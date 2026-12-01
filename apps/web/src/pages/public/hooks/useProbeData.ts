@@ -1,10 +1,9 @@
-import * as React from "react";
 import { useQueries } from "@tanstack/react-query";
+import * as React from "react";
 
 import { getPublicProbeResultsSeries } from "@/api/public";
-import { useSiteConfig } from "@/components/SiteConfigProvider";
-import { usePublicAgentProbeLatest } from "@/queries/public";
 import { parseTracerouteView } from "@/lib/traceroute";
+import { usePublicAgentProbeLatest } from "@/queries/public";
 
 import {
   buildLatencyStats,
@@ -12,11 +11,7 @@ import {
   PROBE_LINE_COLORS,
   resolveLatencyQueryPolicy,
 } from "../lib/latencyChart";
-import {
-  getLatencyTimeAxisFormatter,
-  getLatencyWindowRangeMs,
-  type LatencyWindow,
-} from "../lib/timeWindows";
+import { getLatencyWindowRangeMs, type LatencyWindow } from "../lib/timeWindows";
 
 function useStableQueryDataMap<V>(
   keys: readonly string[],
@@ -29,7 +24,10 @@ function useStableQueryDataMap<V>(
     const k = keys[i]!;
     const v = values[i];
     if (v === undefined) {
-      if (ref.current.has(k)) { changed = true; break; }
+      if (ref.current.has(k)) {
+        changed = true;
+        break;
+      }
     } else if (v !== ref.current.get(k)) {
       changed = true;
       break;
@@ -57,7 +55,6 @@ function useStableQueryDataMap<V>(
 }
 
 export function useProbeData(agentId: string) {
-  const { timezone } = useSiteConfig();
   const [latencyRange, setLatencyRange] = React.useState(() => ({
     window: "1h" as LatencyWindow,
     endMs: Date.now(),
@@ -77,10 +74,6 @@ export function useProbeData(agentId: string) {
   const latencyRangeMs = getLatencyWindowRangeMs(latencyWindow);
   const latencyFromMs = latencyRange.endMs - latencyRangeMs;
   const latencyToMs = latencyRange.endMs;
-  const latencyXTickFormatter = React.useMemo(
-    () => getLatencyTimeAxisFormatter(latencyWindow, timezone),
-    [latencyWindow, timezone],
-  );
 
   const probeLatest = usePublicAgentProbeLatest(agentId);
   const allProbeResults = probeLatest.data?.results ?? [];
@@ -131,7 +124,7 @@ export function useProbeData(agentId: string) {
 
   const activeTraceTaskId = selectedTraceTaskId ?? traceProbeResults[0]?.task.id ?? null;
   const traceRecord = React.useMemo(
-    () => (activeTraceTaskId ? probeRecordByTaskId.get(activeTraceTaskId) ?? null : null),
+    () => (activeTraceTaskId ? (probeRecordByTaskId.get(activeTraceTaskId) ?? null) : null),
     [activeTraceTaskId, probeRecordByTaskId],
   );
   const traceLatest = traceRecord?.latest ?? null;
@@ -146,7 +139,7 @@ export function useProbeData(agentId: string) {
     traceView !== null;
   const rawTraceText = traceLatest
     ? traceLatest.extraParseError
-      ? traceLatest.extraRawJson ?? ""
+      ? (traceLatest.extraRawJson ?? "")
       : JSON.stringify(traceLatest.extra, null, 2)
     : "";
 
@@ -236,9 +229,10 @@ export function useProbeData(agentId: string) {
     setSelectedTraceTaskId,
     latencyWindow,
     setLatencyWindow,
+    latencyFromMs,
+    latencyToMs,
     latencySeriesByTaskId: probeSeriesByTaskId,
     latencyLines,
-    latencyXTickFormatter,
     latencyStatsByTaskId,
     latencySeriesLoading,
     firstProbeSeriesError,

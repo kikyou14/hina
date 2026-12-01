@@ -1,5 +1,5 @@
-import * as React from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import * as React from "react";
 
 import type { PublicAgentSummary } from "@/api/public";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -44,10 +44,7 @@ function useWindowVirtualizerAnchor<T extends HTMLElement>(
   return [ref, scrollMargin];
 }
 
-function getVirtualRowStyle(
-  start: number,
-  scrollMargin: number,
-): React.CSSProperties {
+function getVirtualRowStyle(start: number, scrollMargin: number): React.CSSProperties {
   return {
     position: "absolute",
     top: 0,

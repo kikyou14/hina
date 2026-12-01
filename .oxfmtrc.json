@@ -13,7 +13,7 @@
     "build",
     "coverage",
     "node_modules/",
-    "public/",
+    "/apps/web/public/",
     "assets/",
     "crates/",
     "target/",

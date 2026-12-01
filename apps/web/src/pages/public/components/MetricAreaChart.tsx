@@ -10,13 +10,17 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-import { ChartPlaceholder, type ChartPlaceholderStatus } from "@/components/charts/ChartPlaceholder";
+import {
+  ChartPlaceholder,
+  type ChartPlaceholderStatus,
+} from "@/components/charts/ChartPlaceholder";
 import type { TimeSeriesPoint } from "@/components/charts/TimeSeriesLineChart";
 import { computeNiceDomain } from "@/components/charts/TimeSeriesLineChart";
 import { useSiteConfig } from "@/components/SiteConfigProvider";
 import { usePublicAgentSeries } from "@/queries/public";
 
 import type { LiveSeedStatus } from "../hooks/useLiveMetricBuffer";
+import { useTimeAxis } from "../hooks/useTimeAxis";
 
 import {
   buildCompactNetworkChartData,
@@ -25,7 +29,6 @@ import {
   rollupPointToChartPoint,
 } from "../lib/chartHelpers";
 import {
-  getMetricTimeAxisFormatter,
   getMetricWindowRangeMs,
   METRIC_WINDOWS,
   type MetricWindow,
@@ -40,7 +43,7 @@ export function TimeRangeSelector<T extends string>(props: {
   const layoutId = React.useId();
 
   return (
-    <div className="hina-time-range-selector flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
+    <div className="hina-time-range-selector bg-muted flex items-center gap-0.5 rounded-lg p-0.5">
       {props.windows.map((r) => (
         <button
           key={r.value}
@@ -55,7 +58,7 @@ export function TimeRangeSelector<T extends string>(props: {
           {props.value === r.value && (
             <motion.span
               layoutId={layoutId}
-              className="absolute inset-0 rounded-md bg-background shadow-sm dark:border dark:border-input dark:bg-input/30"
+              className="bg-background dark:border-input dark:bg-input/30 absolute inset-0 rounded-md shadow-sm dark:border"
               transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}
             />
           )}
@@ -151,14 +154,7 @@ function MetricAreaChart(props: AreaChartConfig) {
     if (!hasAnyValue) return { kind: "empty" };
 
     return { kind: "ready", data };
-  }, [
-    chartWindow,
-    props.isNetwork,
-    props.dataKey,
-    props.dataKey2,
-    seriesData,
-    seriesError,
-  ]);
+  }, [chartWindow, props.isNetwork, props.dataKey, props.dataKey2, seriesData, seriesError]);
 
   const chart = React.useMemo((): ChartState => {
     if (chartWindow !== "live") return historicalChart;
@@ -168,9 +164,14 @@ function MetricAreaChart(props: AreaChartConfig) {
     return { kind: "empty" };
   }, [chartWindow, historicalChart, props.liveBuffer, props.liveSeedStatus]);
 
+  // The live buffer slides with incoming telemetry, so its axis spans the buffer instead.
+  const isLiveBuffer = chartWindow === "live" && props.liveBuffer.length > 0;
+  const axisFromMs = isLiveBuffer ? props.liveBuffer[0]!.t : fromMs;
+  const axisToMs = isLiveBuffer ? props.liveBuffer[props.liveBuffer.length - 1]!.t : toMs;
+
   return (
-    <div className="hina-metric-card overflow-hidden rounded-xl border border-border bg-card backdrop-blur-sm">
-      <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-5 sm:py-3.5">
+    <div className="hina-metric-card border-border bg-card overflow-hidden rounded-xl border backdrop-blur-sm">
+      <div className="border-border flex flex-col gap-2 border-b px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-5 sm:py-3.5">
         <div className="flex flex-1 items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground">
@@ -181,13 +182,18 @@ function MetricAreaChart(props: AreaChartConfig) {
           <span className="stat-value font-mono font-semibold">{props.currentValue}</span>
         </div>
         <div className="self-end sm:self-auto">
-          <TimeRangeSelector value={chartWindow} onChange={setChartWindow} windows={METRIC_WINDOWS} />
+          <TimeRangeSelector
+            value={chartWindow}
+            onChange={setChartWindow}
+            windows={METRIC_WINDOWS}
+          />
         </div>
       </div>
 
       <MetricChartPlot
         chart={chart}
-        chartWindow={chartWindow}
+        fromMs={axisFromMs}
+        toMs={axisToMs}
         title={props.title}
         color={props.color}
         color2={props.color2}
@@ -217,17 +223,14 @@ type MetricChartPlotProps = Pick<
   | "tooltipValueFormatter"
 > & {
   chart: ChartState;
-  chartWindow: MetricWindow;
+  fromMs: number;
+  toMs: number;
 };
 
 const MetricChartPlot = React.memo(function MetricChartPlot(props: MetricChartPlotProps) {
-  const { chart, chartWindow } = props;
+  const { chart } = props;
   const { timezone } = useSiteConfig();
-
-  const xTickFormatter = React.useMemo(
-    () => getMetricTimeAxisFormatter(chartWindow, timezone),
-    [chartWindow, timezone],
-  );
+  const axis = useTimeAxis(props.fromMs, props.toMs);
 
   const yDomain = React.useMemo((): [number, number] => {
     if (chart.kind !== "ready") return [0, props.domainMax ?? 1];
@@ -255,8 +258,11 @@ const MetricChartPlot = React.memo(function MetricChartPlot(props: MetricChartPl
           <ChartPlaceholder status={chart.kind} />
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={180}>
-          <AreaChart data={chart.data as TimeSeriesPoint[]} margin={{ top: 10, right: 4, left: -12, bottom: 0 }}>
+        <ResponsiveContainer width="100%" height={180} onResize={axis.onResize}>
+          <AreaChart
+            data={chart.data as TimeSeriesPoint[]}
+            margin={{ top: 10, right: 4, left: -12, bottom: 0 }}
+          >
             <defs>
               <linearGradient id={`grad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={props.color} stopOpacity={0.2} />
@@ -276,13 +282,14 @@ const MetricChartPlot = React.memo(function MetricChartPlot(props: MetricChartPl
             <XAxis
               dataKey="t"
               type="number"
-              domain={["dataMin", "dataMax"]}
+              domain={[props.fromMs, props.toMs]}
+              ticks={axis.ticks}
+              tickFormatter={axis.formatTick}
               tick={{ fill: AXIS_TICK_FILL, fontSize: 10 }}
               tickLine={false}
               axisLine={false}
               interval="preserveStartEnd"
-              minTickGap={40}
-              tickFormatter={(v) => xTickFormatter(Number(v))}
+              minTickGap={16}
             />
             <YAxis
               tick={{ fill: AXIS_TICK_FILL, fontSize: 10, dx: 6 }}

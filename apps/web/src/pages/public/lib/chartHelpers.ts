@@ -130,7 +130,12 @@ export function gapFillChartPoints(
   return result;
 }
 
-function buildNetworkChartPoint(t: number, rxBytes: number, txBytes: number, intervalSec: number): TimeSeriesPoint {
+function buildNetworkChartPoint(
+  t: number,
+  rxBytes: number,
+  txBytes: number,
+  intervalSec: number,
+): TimeSeriesPoint {
   const point = emptyChartPoint(t);
   point.rxRate = computeBucketRate(rxBytes, intervalSec);
   point.txRate = computeBucketRate(txBytes, intervalSec);
@@ -139,11 +144,16 @@ function buildNetworkChartPoint(t: number, rxBytes: number, txBytes: number, int
 
 function getCompactNetworkPointBudget(w: MetricWindow): number | null {
   switch (w) {
-    case "4h": return 48;
-    case "1d": return 72;
-    case "7d": return 84;
-    case "30d": return 90;
-    default: return null;
+    case "4h":
+      return 48;
+    case "1d":
+      return 72;
+    case "7d":
+      return 84;
+    case "30d":
+      return 90;
+    default:
+      return null;
   }
 }
 

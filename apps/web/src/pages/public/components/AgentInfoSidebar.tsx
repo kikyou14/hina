@@ -1,5 +1,3 @@
-import * as React from "react";
-import { useTranslation } from "react-i18next";
 import {
   Box,
   Clock,
@@ -14,13 +12,15 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
+import * as React from "react";
+import { useTranslation } from "react-i18next";
 
-import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PublicAgentDetailResponse } from "@/api/public";
 import { useSiteConfig } from "@/components/SiteConfigProvider";
-import { formatBytes } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNowTicker } from "@/hooks/useNowTicker";
+import { formatBytes } from "@/lib/format";
 import { getMetricNumber } from "@/lib/metrics";
 import { formatDurationCompact, getDisplayedUptimeSeconds } from "@/lib/time";
 import { normalizeArchLabel } from "../lib/chartHelpers";
@@ -33,8 +33,8 @@ function StatRow(props: {
   sub?: string;
 }) {
   return (
-    <div className="group flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent">
-      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted transition-colors group-hover:bg-teal-500/10">
+    <div className="group hover:bg-accent flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors">
+      <div className="bg-muted mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md transition-colors group-hover:bg-teal-500/10">
         <span className="text-muted-foreground transition-colors group-hover:text-teal-500">
           {props.icon}
         </span>
@@ -43,7 +43,9 @@ function StatRow(props: {
         <div className="stat-label mb-0.5">{props.label}</div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <div className={`stat-value truncate ${props.accent ? "text-teal-600 dark:text-teal-400" : ""}`}>
+            <div
+              className={`stat-value truncate ${props.accent ? "text-teal-600 dark:text-teal-400" : ""}`}
+            >
               {props.value}
             </div>
           </TooltipTrigger>
@@ -51,7 +53,9 @@ function StatRow(props: {
             {props.value}
           </TooltipContent>
         </Tooltip>
-        {props.sub ? <div className="mt-0.5 font-mono text-[11px] text-muted-foreground/70">{props.sub}</div> : null}
+        {props.sub ? (
+          <div className="text-muted-foreground/70 mt-0.5 font-mono text-[11px]">{props.sub}</div>
+        ) : null}
       </div>
     </div>
   );
@@ -73,27 +77,29 @@ function TrafficBar(props: {
           {formatBytes(props.usedBytes)} / {formatBytes(props.totalBytes)}
         </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+      <div className="bg-muted h-1.5 overflow-hidden rounded-full">
         <div
           className="h-full rounded-full bg-linear-to-r from-teal-500 to-cyan-500 transition-all duration-700"
           style={{ width: `${pct}%` }}
         />
       </div>
       <div className="mt-1 flex items-center justify-end gap-2">
-        <span className="font-mono text-[10px] text-muted-foreground">{pct.toFixed(1)}%</span>
-        {props.overQuota ? <Badge variant="destructive" className="text-[9px]">{props.overQuotaLabel}</Badge> : null}
+        <span className="text-muted-foreground font-mono text-[10px]">{pct.toFixed(1)}%</span>
+        {props.overQuota ? (
+          <Badge variant="destructive" className="text-[9px]">
+            {props.overQuotaLabel}
+          </Badge>
+        ) : null}
       </div>
     </div>
   );
 }
 
 function DashedDivider() {
-  return <div className="mx-3 my-1 border-t border-dashed border-border" />;
+  return <div className="border-border mx-3 my-1 border-t border-dashed" />;
 }
 
-export function AgentInfoSidebar(props: {
-  agent: PublicAgentDetailResponse | undefined;
-}) {
+export function AgentInfoSidebar(props: { agent: PublicAgentDetailResponse | undefined }) {
   const { t } = useTranslation();
   const { timezone } = useSiteConfig();
   const { agent } = props;
@@ -122,7 +128,8 @@ export function AgentInfoSidebar(props: {
   const diskUsedBytes = getMetricNumber(latestMetrics, "disk.used_bytes");
   const diskTotalBytes = diskTotal ?? getMetricNumber(latestMetrics, "disk.total_bytes");
   const swapUsedBytes = getMetricNumber(latestMetrics, "swap.used_bytes");
-  const swapTotalBytes = inventory?.swap_total_bytes ?? getMetricNumber(latestMetrics, "swap.total_bytes");
+  const swapTotalBytes =
+    inventory?.swap_total_bytes ?? getMetricNumber(latestMetrics, "swap.total_bytes");
   const load1 = getMetricNumber(latestMetrics, "load.1");
 
   const formattedLastReport = agent?.status.lastSeenAtMs
@@ -140,7 +147,7 @@ export function AgentInfoSidebar(props: {
   return (
     <aside className="w-full shrink-0 xl:w-85">
       <div className="xl:sticky xl:top-20">
-        <div className="hina-info-card overflow-hidden rounded-xl border border-border bg-card backdrop-blur-sm">
+        <div className="hina-info-card border-border bg-card overflow-hidden rounded-xl border backdrop-blur-sm">
           <div className="space-y-0.5 p-2">
             <StatRow
               icon={<Cpu className="size-3.5" />}
@@ -153,7 +160,13 @@ export function AgentInfoSidebar(props: {
               value={
                 gpuList.length > 0
                   ? gpuList
-                      .map((gpu) => gpu.name ?? gpu.vendor ?? gpu.deviceId ?? t("publicAgent.snapshot.unknownGpu"))
+                      .map(
+                        (gpu) =>
+                          gpu.name ??
+                          gpu.vendor ??
+                          gpu.deviceId ??
+                          t("publicAgent.snapshot.unknownGpu"),
+                      )
                       .join(", ")
                   : t("publicAgent.overview.none")
               }
@@ -222,8 +235,8 @@ export function AgentInfoSidebar(props: {
 
             <DashedDivider />
             <div className="flex items-center gap-2 px-3 py-2">
-              <RefreshCw className="size-3 text-muted-foreground" />
-              <span className="font-mono text-[11px] text-muted-foreground">
+              <RefreshCw className="text-muted-foreground size-3" />
+              <span className="text-muted-foreground font-mono text-[11px]">
                 {t("publicAgent.overview.lastReport")}: {formattedLastReport}
               </span>
             </div>

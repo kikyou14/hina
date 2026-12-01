@@ -1,24 +1,24 @@
+import { GridViewIcon, ListViewIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { motion } from "motion/react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { GridViewIcon, ListViewIcon } from "@hugeicons/core-free-icons";
 
-import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import type { PublicAgentSummary } from "@/api/public";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
 import { PublicFooter } from "@/components/PublicFooter";
 import { PublicHeader } from "@/components/PublicHeader";
 import { QueryErrorCard } from "@/components/QueryErrorCard";
 import { useSiteConfig } from "@/components/SiteConfigProvider";
-import type { PublicAgentSummary } from "@/api/public";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { formatBytes, formatRateBytesPerSec } from "@/lib/format";
 import { getMetricNumber } from "@/lib/metrics";
 import { usePublicLiveSync } from "@/live/public";
 import { usePublicAgents } from "@/queries/public";
-import { AgentListPageSkeleton } from "./PublicAgentsPage.skeleton";
 import { preloadAgentPageChunk } from "./AgentViews";
+import { AgentListPageSkeleton } from "./PublicAgentsPage.skeleton";
 import { PublicAgentCardsVirtualGrid, PublicAgentListVirtualView } from "./VirtualAgentViews";
 
 preloadAgentPageChunk();
@@ -53,7 +53,8 @@ export function PublicAgentsPage() {
     const query = q.trim().toLowerCase();
     if (!query) return list;
     return list.filter((a) => {
-      const hay = `${a.name} ${a.id} ${a.geo.countryCode ?? ""} ${a.geo.country ?? ""}`.toLowerCase();
+      const hay =
+        `${a.name} ${a.id} ${a.geo.countryCode ?? ""} ${a.geo.country ?? ""}`.toLowerCase();
       return hay.includes(query);
     });
   }, [agents.data?.agents, q]);
@@ -89,11 +90,19 @@ export function PublicAgentsPage() {
       if (a.geo.countryCode) regions.add(a.geo.countryCode);
     }
 
-    return { online, billingTxBytes, billingRxBytes, hasBilling, txRate, rxRate, regionCount: regions.size };
+    return {
+      online,
+      billingTxBytes,
+      billingRxBytes,
+      hasBilling,
+      txRate,
+      rxRate,
+      regionCount: regions.size,
+    };
   }, [filtered]);
 
   return (
-    <div className="hina-public-page flex min-h-dvh flex-col bg-background text-foreground">
+    <div className="hina-public-page bg-background text-foreground flex min-h-dvh flex-col">
       <PublicHeader />
       <ConnectionBanner status={liveStatus} />
 
@@ -125,7 +134,7 @@ export function PublicAgentsPage() {
                 {view === opt.value && (
                   <motion.span
                     layoutId={viewLayoutId}
-                    className="absolute inset-0 rounded-sm bg-accent"
+                    className="bg-accent absolute inset-0 rounded-sm"
                     transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}
                   />
                 )}
@@ -136,35 +145,43 @@ export function PublicAgentsPage() {
 
         {/* Summary bar */}
         <div className="hina-summary-bar mb-6 grid grid-cols-2 overflow-hidden rounded-lg border lg:grid-cols-4">
-          <div className="border-b border-r px-4 py-3 lg:border-b-0">
-            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="border-r border-b px-4 py-3 lg:border-b-0">
+            <div className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {t("publicAgents.summary.online")}
             </div>
-            <div className="tabular-nums text-sm font-semibold sm:text-lg">
+            <div className="text-sm font-semibold tabular-nums sm:text-lg">
               {stats.online} / {filtered.length}
             </div>
           </div>
-          <div className="border-b px-4 py-3 lg:border-b-0 lg:border-r">
-            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="border-b px-4 py-3 lg:border-r lg:border-b-0">
+            <div className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {t("publicAgents.summary.regions")}
             </div>
-            <div className="tabular-nums text-sm font-semibold sm:text-lg">{stats.regionCount}</div>
+            <div className="text-sm font-semibold tabular-nums sm:text-lg">{stats.regionCount}</div>
           </div>
           <div className="border-r px-4 py-3">
-            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <div className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {t("publicAgents.summary.traffic")}
             </div>
-            <div className="tabular-nums text-sm font-semibold sm:text-lg">
+            <div className="text-sm font-semibold tabular-nums sm:text-lg">
               {stats.hasBilling ? (
                 <>
                   <div className="sm:hidden">
-                    <div><span className="font-sans">↑ </span>{formatBytes(stats.billingTxBytes)}</div>
-                    <div><span className="font-sans">↓ </span>{formatBytes(stats.billingRxBytes)}</div>
+                    <div>
+                      <span className="font-sans">↑ </span>
+                      {formatBytes(stats.billingTxBytes)}
+                    </div>
+                    <div>
+                      <span className="font-sans">↓ </span>
+                      {formatBytes(stats.billingRxBytes)}
+                    </div>
                   </div>
                   <span className="hidden sm:inline">
-                    <span className="font-sans">↑ </span>{formatBytes(stats.billingTxBytes)}
+                    <span className="font-sans">↑ </span>
+                    {formatBytes(stats.billingTxBytes)}
                     <span className="text-muted-foreground/60"> / </span>
-                    <span className="font-sans">↓ </span>{formatBytes(stats.billingRxBytes)}
+                    <span className="font-sans">↓ </span>
+                    {formatBytes(stats.billingRxBytes)}
                   </span>
                 </>
               ) : (
@@ -173,18 +190,26 @@ export function PublicAgentsPage() {
             </div>
           </div>
           <div className="px-4 py-3">
-            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <div className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
               {t("publicAgents.summary.speed")}
             </div>
-            <div className="tabular-nums text-sm font-semibold sm:text-lg">
+            <div className="text-sm font-semibold tabular-nums sm:text-lg">
               <div className="sm:hidden">
-                <div><span className="font-sans">↑ </span>{formatRateBytesPerSec(stats.txRate)}</div>
-                <div><span className="font-sans">↓ </span>{formatRateBytesPerSec(stats.rxRate)}</div>
+                <div>
+                  <span className="font-sans">↑ </span>
+                  {formatRateBytesPerSec(stats.txRate)}
+                </div>
+                <div>
+                  <span className="font-sans">↓ </span>
+                  {formatRateBytesPerSec(stats.rxRate)}
+                </div>
               </div>
               <span className="hidden sm:inline">
-                <span className="font-sans">↑ </span>{formatRateBytesPerSec(stats.txRate)}
+                <span className="font-sans">↑ </span>
+                {formatRateBytesPerSec(stats.txRate)}
                 <span className="text-muted-foreground/60"> / </span>
-                <span className="font-sans">↓ </span>{formatRateBytesPerSec(stats.rxRate)}
+                <span className="font-sans">↓ </span>
+                {formatRateBytesPerSec(stats.rxRate)}
               </span>
             </div>
           </div>

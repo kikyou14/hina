@@ -1,9 +1,9 @@
+import { Route } from "lucide-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { Route } from "lucide-react";
 
-import { TracerouteTraceDetail } from "@/components/probes/TracerouteTraceDetail";
 import type { PublicAgentProbeLatestResponse, PublicProbeLatest } from "@/api/public";
+import { TracerouteTraceDetail } from "@/components/probes/TracerouteTraceDetail";
 import type { TracerouteView } from "@/lib/traceroute";
 
 export type TracerouteCardProps = {
@@ -33,14 +33,14 @@ export const TracerouteCard = React.memo(function TracerouteCard(props: Tracerou
   if (traceProbeResults.length === 0) return null;
 
   return (
-    <div className="hina-traceroute-card overflow-hidden rounded-2xl border border-border/50 bg-card backdrop-blur-sm">
+    <div className="hina-traceroute-card border-border/50 bg-card overflow-hidden rounded-2xl border backdrop-blur-sm">
       {/* Header */}
-      <div className="border-b border-border/30 px-5 py-4">
+      <div className="border-border/30 border-b px-5 py-4">
         <div className="flex items-center gap-2.5">
           <span className="text-muted-foreground">
             <Route className="size-4" />
           </span>
-          <h2 className="text-sm font-semibold uppercase tracking-wider">
+          <h2 className="text-sm font-semibold tracking-wider uppercase">
             {t("publicAgent.traceroute.title")}
           </h2>
         </div>
@@ -78,25 +78,22 @@ export const TracerouteCard = React.memo(function TracerouteCard(props: Tracerou
       {/* Content */}
       <div className="p-5">
         {traceLatest === null ? (
-          <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
+          <div className="text-muted-foreground flex h-32 items-center justify-center text-sm">
             {t("common.noData")}
           </div>
         ) : canRenderTrace && traceView ? (
-          <TracerouteTraceDetail
-            view={traceView}
-            taskName={selectedTask?.task.name ?? undefined}
-          />
+          <TracerouteTraceDetail view={traceView} taskName={selectedTask?.task.name ?? undefined} />
         ) : (
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-medium">{t("probeResults.detail.rawJsonTitle")}</h3>
-              <span className="text-xs text-muted-foreground">
+              <span className="text-muted-foreground text-xs">
                 {traceLatest.extraParseError
                   ? t("probeResults.detail.extraParseError")
                   : t("probeResults.detail.unsupportedPayload")}
               </span>
             </div>
-            <pre className="max-h-[60vh] overflow-auto rounded-xl border border-border/40 bg-muted/30 p-3 text-xs">
+            <pre className="border-border/40 bg-muted/30 max-h-[60vh] overflow-auto rounded-xl border p-3 text-xs">
               {rawTraceText}
             </pre>
           </div>

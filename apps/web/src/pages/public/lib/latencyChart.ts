@@ -26,7 +26,14 @@ export type LatencyQueryPolicy = {
   maxPoints: number;
 };
 
-export const PROBE_LINE_COLORS = ["#10b981", "#06b6d4", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"] as const;
+export const PROBE_LINE_COLORS = [
+  "#10b981",
+  "#06b6d4",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+] as const;
 
 export const EMPTY_PROBE_TASK_STATS: ProbeTaskStats = {
   median: null,
@@ -101,7 +108,10 @@ export function smoothLatencySeries(
   });
 }
 
-function estimateRawPointCount(rangeMs: number, taskIntervalSec: number | null | undefined): number | null {
+function estimateRawPointCount(
+  rangeMs: number,
+  taskIntervalSec: number | null | undefined,
+): number | null {
   if (taskIntervalSec === null || taskIntervalSec === undefined) return null;
   if (!Number.isFinite(taskIntervalSec) || taskIntervalSec <= 0) return null;
   return Math.ceil(rangeMs / (taskIntervalSec * 1000));
@@ -117,7 +127,10 @@ export function resolveLatencyQueryPolicy(
     case "12h":
       return { tier: "raw", maxPoints: RAW_PROBE_MAX_POINTS };
     case "1d": {
-      const estimatedRawPoints = estimateRawPointCount(getLatencyWindowRangeMs(window), taskIntervalSec);
+      const estimatedRawPoints = estimateRawPointCount(
+        getLatencyWindowRangeMs(window),
+        taskIntervalSec,
+      );
       if (estimatedRawPoints !== null && estimatedRawPoints <= RAW_PROBE_MAX_POINTS) {
         return { tier: "raw", maxPoints: RAW_PROBE_MAX_POINTS };
       }
@@ -250,14 +263,16 @@ function fillLatencyColumn(
 }
 
 /**
- * Resamples every task onto one shared grid of time buckets. Lines then share x positions, so
- * the tooltip shows every task at the hovered time, and dense series are averaged down.
+ * Resamples every task onto one shared grid of time buckets that covers the window
+ * [fromMs, toMs). Lines then share x positions, so the tooltip shows every task at the hovered
+ * time, dense series are averaged down, and time without data keeps its empty rows.
  * Smoothing runs on each task's real buckets before the buckets it skipped are bridged.
  */
 export function buildLatencyChartRows(
   keys: readonly string[],
   seriesByKey: ReadonlyMap<string, PublicProbeSeriesResponse>,
-  windowMs: number,
+  fromMs: number,
+  toMs: number,
   { smooth = false }: { smooth?: boolean } = {},
 ): LatencyChartRow[] {
   const columns: LatencyColumn[] = [];
@@ -270,8 +285,9 @@ export function buildLatencyChartRows(
 
   let minIntervalMs = Infinity;
   let maxIntervalMs = 0;
-  let firstT = Infinity;
-  let lastT = -Infinity;
+  // A rollup bucket can start before the window, so samples may still widen the grid.
+  let firstT = fromMs;
+  let lastT = toMs - 1;
   for (const column of columns) {
     if (column.intervalMs !== null) {
       minIntervalMs = Math.min(minIntervalMs, column.intervalMs);
@@ -281,7 +297,7 @@ export function buildLatencyChartRows(
     lastT = Math.max(lastT, column.samples[column.samples.length - 1]!.t);
   }
 
-  const bucketMs = resolveBucketMs(windowMs, minIntervalMs, maxIntervalMs);
+  const bucketMs = resolveBucketMs(toMs - fromMs, minIntervalMs, maxIntervalMs);
   // Epoch-aligned buckets line up with hourly rollup starts.
   const startMs = Math.floor(firstT / bucketMs) * bucketMs;
   const rowCount = Math.floor((lastT - startMs) / bucketMs) + 1;

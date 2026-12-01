@@ -107,7 +107,7 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    const rows = buildLatencyChartRows(["hk", "sg"], series, HOUR_MS);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, BASE_MS, BASE_MS + HOUR_MS);
     expect(rows.map((row) => row.t)).toEqual(
       Array.from({ length: 60 }, (_, index) => BASE_MS + index * MINUTE_MS),
     );
@@ -132,9 +132,9 @@ describe("buildLatencyChartRows", () => {
         ]),
       ],
     ]);
-    const rows = buildLatencyChartRows(["hk", "sg"], series, HOUR_MS);
-    expect(columnOf(rows, "hk")).toEqual([30, null]);
-    expect(columnOf(rows, "sg")).toEqual([70, 71]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, BASE_MS, BASE_MS + HOUR_MS);
+    expect(columnOf(rows, "hk").slice(0, 2)).toEqual([30, null]);
+    expect(columnOf(rows, "sg").slice(0, 2)).toEqual([70, 71]);
   });
 
   test("bridges a single missed probe but breaks the line on an outage", () => {
@@ -145,10 +145,65 @@ describe("buildLatencyChartRows", () => {
       MINUTE_MS,
       (t) => 100 + minuteOf(t),
     ).filter(({ t }) => minuteOf(t) !== 10 && (minuteOf(t) < 30 || minuteOf(t) > 34));
-    const rows = buildLatencyChartRows(["sg"], new Map([["sg", rawSeries("sg", points)]]), HOUR_MS);
+    const rows = buildLatencyChartRows(
+      ["sg"],
+      new Map([["sg", rawSeries("sg", points)]]),
+      BASE_MS,
+      BASE_MS + HOUR_MS,
+    );
     const values = columnOf(rows, "sg");
     expect(values.slice(9, 12)).toEqual([109, 110, 111]);
     expect(values.slice(29, 36)).toEqual([129, null, null, null, null, null, 135]);
+  });
+
+  test("spans the whole window around the samples", () => {
+    // A task that started 40 minutes ago and went offline 10 minutes ago, in a one hour window.
+    const points = everyInterval(
+      BASE_MS + 20 * MINUTE_MS,
+      BASE_MS + 50 * MINUTE_MS,
+      MINUTE_MS,
+      () => 70,
+    );
+    const rows = buildLatencyChartRows(
+      ["sg"],
+      new Map([["sg", rawSeries("sg", points)]]),
+      BASE_MS,
+      BASE_MS + HOUR_MS,
+    );
+    expect(rows.map((row) => row.t)).toEqual(
+      Array.from({ length: 60 }, (_, index) => BASE_MS + index * MINUTE_MS),
+    );
+    const values = columnOf(rows, "sg");
+    expect(values.slice(0, 20).every((value) => value === null)).toBe(true);
+    expect(values.slice(20, 50).every((value) => value === 70)).toBe(true);
+    expect(values.slice(50).every((value) => value === null)).toBe(true);
+  });
+
+  test("widens the grid for a rollup bucket that starts before the window", () => {
+    // Half-hour buckets would start the grid at 00:30, after the 00:00 rollup holding 00:45.
+    const fromMs = BASE_MS + 45 * MINUTE_MS;
+    const series = new Map([
+      [
+        "hk",
+        rawSeries(
+          "hk",
+          everyInterval(fromMs, fromMs + HOUR_MS, 10 * SECOND_MS, () => 20),
+        ),
+      ],
+      [
+        "sg",
+        hourlySeries("sg", [
+          { t: BASE_MS, latAvgMs: 70 },
+          { t: BASE_MS + HOUR_MS, latAvgMs: 80 },
+        ]),
+      ],
+    ]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, fromMs, fromMs + 24 * HOUR_MS);
+    expect(rows).toHaveLength(50);
+    expect(rows.slice(0, 2)).toEqual([
+      { t: BASE_MS, hk: null, sg: 70 },
+      { t: BASE_MS + 30 * MINUTE_MS, hk: 20, sg: 75 },
+    ]);
   });
 
   test("keeps whole-hour rows for hourly rollups", () => {
@@ -169,7 +224,9 @@ describe("buildLatencyChartRows", () => {
         ]),
       ],
     ]);
-    expect(buildLatencyChartRows(["sg", "bj"], series, 7 * 24 * HOUR_MS)).toEqual([
+    const rows = buildLatencyChartRows(["sg", "bj"], series, BASE_MS, BASE_MS + 7 * 24 * HOUR_MS);
+    expect(rows).toHaveLength(7 * 24);
+    expect(rows.slice(0, 3)).toEqual([
       { t: BASE_MS, sg: 70, bj: null },
       { t: BASE_MS + HOUR_MS, sg: 72, bj: 190 },
       { t: BASE_MS + 2 * HOUR_MS, sg: 74, bj: 195 },
@@ -198,18 +255,17 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    const rows = buildLatencyChartRows(["hk", "slow"], series, HOUR_MS);
+    const rows = buildLatencyChartRows(["hk", "slow"], series, BASE_MS, BASE_MS + HOUR_MS);
     expect(rows).toHaveLength(60);
     expect(rows[1]!.t - rows[0]!.t).toBe(MINUTE_MS);
     expect(columnOf(rows, "slow").slice(0, 6)).toEqual([100, 101, 102, 103, 104, 105]);
   });
 
   test("keeps a null entry for selected tasks without data", () => {
-    expect(buildLatencyChartRows(["sg"], new Map(), HOUR_MS)).toEqual([]);
+    expect(buildLatencyChartRows(["sg"], new Map(), BASE_MS, BASE_MS + HOUR_MS)).toEqual([]);
     const series = new Map([["sg", rawSeries("sg", [{ t: BASE_MS, latMs: 70 }])]]);
-    expect(buildLatencyChartRows(["sg", "missing"], series, HOUR_MS)).toEqual([
-      { t: BASE_MS, sg: 70, missing: null },
-    ]);
+    const rows = buildLatencyChartRows(["sg", "missing"], series, BASE_MS, BASE_MS + HOUR_MS);
+    expect(rows[0]).toEqual({ t: BASE_MS, sg: 70, missing: null });
   });
 
   test("never cuts buckets finer than the fastest source", () => {
@@ -223,7 +279,9 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    expect(buildLatencyChartRows(["sg"], hourly, 24 * HOUR_MS)).toEqual(
+    const hourlyRows = buildLatencyChartRows(["sg"], hourly, BASE_MS, BASE_MS + 24 * HOUR_MS);
+    expect(hourlyRows).toHaveLength(24);
+    expect(hourlyRows.slice(0, 4)).toEqual(
       hours.map((hour) => ({ t: BASE_MS + hour * HOUR_MS, sg: 70 + hour })),
     );
 
@@ -236,7 +294,7 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    const rows = buildLatencyChartRows(["slow"], slow, HOUR_MS);
+    const rows = buildLatencyChartRows(["slow"], slow, BASE_MS, BASE_MS + HOUR_MS);
     expect(rows).toHaveLength(12);
     expect(rows[1]!.t - rows[0]!.t).toBe(5 * MINUTE_MS);
   });
@@ -258,9 +316,11 @@ describe("buildLatencyChartRows", () => {
         ]),
       ],
     ]);
-    const rows = buildLatencyChartRows(["hk", "sg"], series, 24 * HOUR_MS);
-    expect(rows.map((row) => row.t - BASE_MS)).toEqual([0, 30, 60, 90].map((m) => m * MINUTE_MS));
-    expect(columnOf(rows, "sg")).toEqual([70, 75, 80, null]);
+    const rows = buildLatencyChartRows(["hk", "sg"], series, BASE_MS, BASE_MS + 24 * HOUR_MS);
+    expect(rows.slice(0, 4).map((row) => row.t - BASE_MS)).toEqual(
+      [0, 30, 60, 90].map((m) => m * MINUTE_MS),
+    );
+    expect(columnOf(rows, "sg").slice(0, 4)).toEqual([70, 75, 80, null]);
   });
 
   test("keeps buckets whole milliseconds when the slowest interval does not split evenly", () => {
@@ -283,7 +343,7 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    const rows = buildLatencyChartRows(["hk", "slow"], series, HOUR_MS);
+    const rows = buildLatencyChartRows(["hk", "slow"], series, startMs, startMs + HOUR_MS);
     expect(rows.map((row) => row.t - startMs)).toEqual(
       Array.from({ length: 35 }, (_, i) => i * 103 * SECOND_MS),
     );
@@ -309,10 +369,13 @@ describe("buildLatencyChartRows", () => {
         ),
       ],
     ]);
-    const raw = columnOf(buildLatencyChartRows(["hk", "slow"], series, HOUR_MS), "slow");
+    const raw = columnOf(
+      buildLatencyChartRows(["hk", "slow"], series, BASE_MS, BASE_MS + HOUR_MS),
+      "slow",
+    );
     expect(raw[24]).toBe(802);
     const smoothed = columnOf(
-      buildLatencyChartRows(["hk", "slow"], series, HOUR_MS, { smooth: true }),
+      buildLatencyChartRows(["hk", "slow"], series, BASE_MS, BASE_MS + HOUR_MS, { smooth: true }),
       "slow",
     );
     expect(smoothed.slice(0, 56).every((value) => value === 10)).toBe(true);
@@ -338,12 +401,11 @@ describe("buildLatencyChartRows", () => {
     const rows = buildLatencyChartRows(
       ["sg"],
       new Map([["sg", rawSeries("sg", points)]]),
-      HOUR_MS,
-      {
-        smooth: true,
-      },
+      BASE_MS,
+      BASE_MS + HOUR_MS,
+      { smooth: true },
     );
-    expect(columnOf(rows, "sg")).toEqual([
+    expect(columnOf(rows, "sg").slice(0, 20)).toEqual([
       10,
       10,
       null,
