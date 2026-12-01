@@ -7,8 +7,9 @@ import { usePublicAgentProbeLatest } from "@/queries/public";
 
 import {
   buildLatencyStats,
+  getProbeLineStyle,
+  type LatencyLineSpec,
   type ProbeTaskStats,
-  PROBE_LINE_COLORS,
   resolveLatencyQueryPolicy,
 } from "../lib/latencyChart";
 import { getLatencyWindowRangeMs, type LatencyWindow } from "../lib/timeWindows";
@@ -86,6 +87,12 @@ export function useProbeData(agentId: string) {
     () => allProbeResults.filter((result) => result.task.kind === "traceroute"),
     [allProbeResults],
   );
+  // Every latency task is fetched, so hiding a line in the chart keeps its stats and needs no
+  // refetch to show it again.
+  const latencyTaskIds = React.useMemo(
+    () => latencyProbeResults.map((result) => result.task.id),
+    [latencyProbeResults],
+  );
   const latencyProbeTaskIntervalById = React.useMemo(
     () => new Map(latencyProbeResults.map((result) => [result.task.id, result.task.intervalSec])),
     [latencyProbeResults],
@@ -95,21 +102,7 @@ export function useProbeData(agentId: string) {
     [allProbeResults],
   );
 
-  const [selectedProbeTaskIds, setSelectedProbeTaskIds] = React.useState<string[]>([]);
   const [selectedTraceTaskId, setSelectedTraceTaskId] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    if (selectedProbeTaskIds.length > 0) return;
-    if (latencyProbeResults.length === 0) return;
-    setSelectedProbeTaskIds(latencyProbeResults.map((r) => r.task.id));
-  }, [latencyProbeResults, selectedProbeTaskIds.length]);
-
-  React.useEffect(() => {
-    if (selectedProbeTaskIds.length === 0) return;
-    const valid = new Set(latencyProbeResults.map((r) => r.task.id));
-    const next = selectedProbeTaskIds.filter((id) => valid.has(id));
-    if (next.length !== selectedProbeTaskIds.length) setSelectedProbeTaskIds(next);
-  }, [latencyProbeResults, selectedProbeTaskIds]);
 
   React.useEffect(() => {
     if (traceProbeResults.length === 0) {
@@ -148,7 +141,7 @@ export function useProbeData(agentId: string) {
   }, [agentId]);
 
   const probeSeriesQueries = useQueries({
-    queries: selectedProbeTaskIds.map((taskId) => {
+    queries: latencyTaskIds.map((taskId) => {
       const policy = resolveLatencyQueryPolicy(
         latencyWindow,
         latencyProbeTaskIntervalById.get(taskId),
@@ -172,7 +165,7 @@ export function useProbeData(agentId: string) {
   });
 
   const probeSeriesByTaskId = useStableQueryDataMap(
-    selectedProbeTaskIds,
+    latencyTaskIds,
     probeSeriesQueries.map((q) => q.data),
   );
 
@@ -188,34 +181,32 @@ export function useProbeData(agentId: string) {
   }, [probeSeriesQueries.map((q) => q.status).join()]);
 
   const latencySeriesLoading = React.useMemo(() => {
-    if (selectedProbeTaskIds.length === 0) return false;
+    if (latencyTaskIds.length === 0) return false;
     for (const query of probeSeriesQueries) {
       if (query.isError) return false;
       if (query.data === undefined) return true;
     }
     return false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [probeSeriesQueries.map((q) => q.status).join(), selectedProbeTaskIds.length]);
+  }, [probeSeriesQueries.map((q) => q.status).join(), latencyTaskIds.length]);
 
-  const latencyLines = React.useMemo(() => {
-    return selectedProbeTaskIds.map((taskId) => {
-      const record = probeRecordByTaskId.get(taskId) ?? null;
-      const colorIdx = latencyProbeResults.findIndex((r) => r.task.id === taskId);
-      return {
-        key: taskId,
-        name: record?.task.name ?? taskId.slice(0, 8),
-        stroke: PROBE_LINE_COLORS[Math.max(0, colorIdx) % PROBE_LINE_COLORS.length]!,
-      };
-    });
-  }, [probeRecordByTaskId, selectedProbeTaskIds, latencyProbeResults]);
+  const latencyLines = React.useMemo<LatencyLineSpec[]>(
+    () =>
+      latencyProbeResults.map((result, index) => ({
+        key: result.task.id,
+        name: result.task.name ?? result.task.id.slice(0, 8),
+        ...getProbeLineStyle(index),
+      })),
+    [latencyProbeResults],
+  );
 
   const latencyStatsByTaskId = React.useMemo(() => {
     const map = new Map<string, ProbeTaskStats>();
-    for (const taskId of selectedProbeTaskIds) {
+    for (const taskId of latencyTaskIds) {
       map.set(taskId, buildLatencyStats(probeSeriesByTaskId.get(taskId)));
     }
     return map;
-  }, [probeSeriesByTaskId, selectedProbeTaskIds]);
+  }, [probeSeriesByTaskId, latencyTaskIds]);
 
   return {
     probeLatestLoading: probeLatest.isLoading,
@@ -223,8 +214,6 @@ export function useProbeData(agentId: string) {
     allProbeResults,
     latencyProbeResults,
     traceProbeResults,
-    selectedProbeTaskIds,
-    setSelectedProbeTaskIds,
     selectedTraceTaskId: activeTraceTaskId,
     setSelectedTraceTaskId,
     latencyWindow,

@@ -1,7 +1,8 @@
-import { Globe } from "lucide-react";
+import { Eye, EyeOff, Globe } from "lucide-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import {
+  DefaultZIndexes,
   LineChart,
   Line,
   XAxis,
@@ -9,36 +10,56 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
 } from "recharts";
 
 import type { PublicAgentProbeLatestResponse, PublicProbeSeriesResponse } from "@/api/public";
 import { ChartPlaceholder } from "@/components/charts/ChartPlaceholder";
-import type { TimeSeriesLineSpec } from "@/components/charts/TimeSeriesLineChart";
 import { useSiteConfig } from "@/components/SiteConfigProvider";
 import { Toggle } from "@/components/ui/toggle";
 import { getUserErrorMessage } from "@/lib/userErrors";
+import { cn } from "@/lib/utils";
 
 import { useTimeAxis } from "../hooks/useTimeAxis";
 import { formatLocalDateTime, formatMsNumber } from "../lib/chartHelpers";
 import {
   buildLatencyChartRows,
   EMPTY_PROBE_TASK_STATS,
+  isolateLatencyLine,
   type LatencyChartRow,
-  PROBE_LINE_COLORS,
+  type LatencyLineSpec,
   type ProbeTaskStats,
+  toggleLatencyLine,
 } from "../lib/latencyChart";
 import { LATENCY_WINDOWS, type LatencyWindow } from "../lib/timeWindows";
 import { TimeRangeSelector } from "./MetricAreaChart";
+
+/** Short sample of a series line, dashed like the line it stands for. */
+function LineKey(props: { stroke: string; dash: string | undefined }) {
+  return (
+    <svg width="16" height="4" className="shrink-0" aria-hidden="true">
+      <line
+        x1="0"
+        y1="2"
+        x2="16"
+        y2="2"
+        stroke={props.stroke}
+        strokeWidth={2}
+        strokeDasharray={props.dash}
+      />
+    </svg>
+  );
+}
 
 function CustomTooltip({
   active,
   payload,
   label,
+  lineByKey,
 }: {
   active?: boolean;
   payload?: Array<{ dataKey?: string | number; name: string; value: number | null; color: string }>;
   label?: number;
+  lineByKey: ReadonlyMap<string, LatencyLineSpec>;
 }) {
   const { timezone } = useSiteConfig();
   if (!active || !payload?.length) return null;
@@ -47,16 +68,18 @@ function CustomTooltip({
       <p className="text-muted-foreground mb-1.5 text-xs">
         {formatLocalDateTime(Number(label), timezone)}
       </p>
-      {payload.map((entry) => (
-        <p
-          key={entry.dataKey ?? entry.name}
-          className="flex items-center gap-2 text-sm font-medium"
-          style={{ color: entry.color }}
-        >
-          <span className="inline-block size-2 rounded-full" style={{ background: entry.color }} />
-          {entry.name}: {typeof entry.value === "number" ? formatMsNumber(entry.value) : "-"}
-        </p>
-      ))}
+      {payload.map((entry) => {
+        const line = lineByKey.get(String(entry.dataKey));
+        return (
+          <p key={entry.dataKey ?? entry.name} className="flex items-center gap-2 text-sm">
+            <LineKey stroke={line?.stroke ?? entry.color} dash={line?.dash} />
+            <span className="text-muted-foreground">{entry.name}</span>
+            <span className="text-foreground ml-auto pl-3 font-medium tabular-nums">
+              {typeof entry.value === "number" ? formatMsNumber(entry.value) : "-"}
+            </span>
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -74,11 +97,18 @@ function readStoredSmooth(): boolean {
 
 function LatencyLineChart(props: {
   data: readonly LatencyChartRow[];
-  lines: readonly TimeSeriesLineSpec[];
+  lines: readonly LatencyLineSpec[];
+  /** Line to bring forward while its legend item is hovered; the others fade back. */
+  highlightKey: string | null;
   fromMs: number;
   toMs: number;
 }) {
+  const { highlightKey } = props;
   const axis = useTimeAxis(props.fromMs, props.toMs);
+  const lineByKey = React.useMemo(
+    () => new Map(props.lines.map((line) => [line.key, line])),
+    [props.lines],
+  );
   return (
     <ResponsiveContainer width="100%" height="100%" onResize={axis.onResize}>
       <LineChart
@@ -109,19 +139,19 @@ function LatencyLineChart(props: {
           width={55}
           domain={[0, "auto"]}
         />
-        <Tooltip content={<CustomTooltip />} />
-        <Legend
-          iconType="circle"
-          iconSize={6}
-          wrapperStyle={{ fontSize: 11, color: "var(--color-muted-foreground)", paddingTop: 8 }}
-        />
+        <Tooltip content={<CustomTooltip lineByKey={lineByKey} />} />
         {props.lines.map((l) => (
           <Line
             key={l.key}
             type="linear"
             dataKey={l.key}
             stroke={l.stroke}
-            strokeWidth={1.5}
+            strokeDasharray={l.dash}
+            strokeWidth={l.key === highlightKey ? 2.5 : 1.5}
+            strokeOpacity={highlightKey === null || l.key === highlightKey ? 1 : 0.15}
+            // Recharts portals lines into one layer per zIndex, so JSX order cannot set paint
+            // order. One layer up puts the highlighted line on top, still under the axes.
+            zIndex={l.key === highlightKey ? DefaultZIndexes.line + 1 : DefaultZIndexes.line}
             dot={false}
             activeDot={{ r: 3, strokeWidth: 0, fill: l.stroke }}
             name={l.name}
@@ -140,85 +170,199 @@ function formatLatencyStat(value: number | null): string {
   return value === null ? "-" : `${value.toFixed(1)}ms`;
 }
 
-function LatencyStats(props: {
-  selectedProbeTaskIds: string[];
-  setSelectedProbeTaskIds: React.Dispatch<React.SetStateAction<string[]>>;
-  latencyProbeResults: PublicAgentProbeLatestResponse["results"];
-  statsByTaskId: ReadonlyMap<string, ProbeTaskStats>;
-}) {
+/** Color bar of a legend item; a dashed line gets a dashed bar. */
+function LegendBar(props: { stroke: string; dash: string | undefined }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="h-8 w-1 shrink-0 rounded-full"
+      style={{
+        background: props.dash
+          ? `repeating-linear-gradient(to bottom, ${props.stroke} 0 5px, transparent 5px 8px)`
+          : props.stroke,
+      }}
+    />
+  );
+}
+
+function LegendItemBody(props: { line: LatencyLineSpec; stats: ProbeTaskStats; hidden: boolean }) {
   const { t } = useTranslation();
+  const s = props.stats;
+  return (
+    <>
+      <LegendBar
+        stroke={props.hidden ? "var(--color-muted-foreground)" : props.line.stroke}
+        dash={props.line.dash}
+      />
+      <div className="min-w-0">
+        <p className="text-muted-foreground text-xs font-medium">{props.line.name}</p>
+        {s.median !== null ? (
+          <div>
+            <p className="text-muted-foreground/80 font-mono text-xs">
+              {t("publicAgent.latency.statsMedian")}:{" "}
+              <span className="text-foreground font-medium">{formatLatencyStat(s.median)}</span>
+              {" / "}
+              {t("publicAgent.latency.statsMin")}: {formatLatencyStat(s.min)}
+              {" / "}
+              {t("publicAgent.latency.statsMax")}: {formatLatencyStat(s.max)}
+            </p>
+            {(s.lossAvg !== null || s.jitterAvg !== null) && (
+              <p className="text-muted-foreground/60 font-mono text-xs">
+                {s.lossAvg !== null && (
+                  <>
+                    {t("publicAgent.latency.loss")}: {s.lossAvg.toFixed(1)}%
+                  </>
+                )}
+                {s.lossAvg !== null && s.jitterAvg !== null && " / "}
+                {s.jitterAvg !== null && (
+                  <>
+                    {t("publicAgent.latency.jitter")}: {formatLatencyStat(s.jitterAvg)}
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-muted-foreground/60 font-mono text-xs">-</p>
+        )}
+      </div>
+    </>
+  );
+}
 
-  const toggleTask = (taskId: string) => {
-    props.setSelectedProbeTaskIds((current) => {
-      if (current.includes(taskId)) {
-        if (current.length <= 1) return current;
-        return current.filter((id) => id !== taskId);
-      }
-      return [...current, taskId];
-    });
-  };
+type LegendActions = {
+  onIsolate: (key: string) => void;
+  onToggle: (key: string) => void;
+  onHighlight: (key: string) => void;
+  onClearHighlight: (key: string) => void;
+};
 
-  const entries = props.latencyProbeResults.map((r, idx) => {
-    const taskId = r.task.id;
-    const label = r.task.name ?? taskId.slice(0, 8);
-    const color = PROBE_LINE_COLORS[idx % PROBE_LINE_COLORS.length]!;
-    const selected = props.selectedProbeTaskIds.includes(taskId);
-    const s = props.statsByTaskId.get(taskId) ?? EMPTY_PROBE_TASK_STATS;
-    return { taskId, label, color, selected, ...s };
+function LatencyLegendItem(
+  props: LegendActions & {
+    line: LatencyLineSpec;
+    stats: ProbeTaskStats;
+    hidden: boolean;
+    /** The only line on the chart: clicking it brings the others back. */
+    soleVisible: boolean;
+  },
+) {
+  const { t } = useTranslation();
+  const { line, hidden } = props;
+  const toggleLabel = t(hidden ? "publicAgent.latency.showLine" : "publicAgent.latency.hideLine", {
+    name: line.name,
   });
 
-  if (entries.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        "group hover:bg-muted/40 flex items-start rounded-lg transition-[background-color,opacity] duration-200",
+        hidden && "opacity-40",
+      )}
+      onPointerEnter={(event) => {
+        // A touch tap leaves a sticky hover behind, so only a mouse highlights.
+        if (event.pointerType === "mouse") props.onHighlight(line.key);
+      }}
+      onPointerLeave={() => props.onClearHighlight(line.key)}
+      onFocus={(event) => {
+        if (event.target.matches(":focus-visible")) props.onHighlight(line.key);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) props.onClearHighlight(line.key);
+      }}
+    >
+      <button
+        type="button"
+        title={t(
+          props.soleVisible ? "publicAgent.latency.showAll" : "publicAgent.latency.showOnly",
+        )}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey) props.onToggle(line.key);
+          else props.onIsolate(line.key);
+        }}
+        className="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1 text-left outline-none focus-visible:ring-2"
+      >
+        <LegendItemBody line={line} stats={props.stats} hidden={hidden} />
+      </button>
+      <button
+        type="button"
+        title={toggleLabel}
+        aria-label={toggleLabel}
+        onClick={() => props.onToggle(line.key)}
+        className={cn(
+          "text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-ring/50 mt-1 mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity outline-none focus-visible:ring-2",
+          // A hidden item keeps its closed eye in view; touch screens have no hover to reveal it.
+          hidden
+            ? "opacity-100"
+            : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+        )}
+      >
+        {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+      </button>
+    </div>
+  );
+}
+
+function LatencyLegend(
+  props: LegendActions & {
+    lines: readonly LatencyLineSpec[];
+    hiddenTaskIds: ReadonlySet<string>;
+    visibleCount: number;
+    statsByTaskId: ReadonlyMap<string, ProbeTaskStats>;
+    onShowAll: () => void;
+  },
+) {
+  const { t } = useTranslation();
+  const total = props.lines.length;
+  // A single task has nothing to isolate or hide.
+  const interactive = total > 1;
+  const allVisible = props.visibleCount === total;
 
   return (
     <div className="border-border/50 bg-muted/30 border-t px-5 py-3">
+      {interactive ? (
+        // Fixed height, so the show-all button appearing never pushes the items down.
+        <div className="mb-2 flex min-h-6 items-center justify-between gap-3 text-xs">
+          <p className="text-muted-foreground">
+            {allVisible
+              ? t("publicAgent.latency.legendHint")
+              : t("publicAgent.latency.visibleCount", { visible: props.visibleCount, total })}
+          </p>
+          {allVisible ? null : (
+            <button
+              type="button"
+              onClick={props.onShowAll}
+              className="text-foreground hover:bg-muted focus-visible:ring-ring/50 rounded-md px-2 py-0.5 font-medium transition-colors outline-none focus-visible:ring-2"
+            >
+              {t("publicAgent.latency.showAll")}
+            </button>
+          )}
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {entries.map((s) => (
-          <button
-            key={s.taskId}
-            type="button"
-            onClick={() => toggleTask(s.taskId)}
-            className={`hover:bg-muted/40 flex items-center gap-3 rounded-lg px-2 py-1 text-left transition-all duration-200 ${
-              s.selected ? "" : "opacity-40"
-            }`}
-          >
-            <span
-              className="h-8 w-1 shrink-0 rounded-full"
-              style={{ background: s.selected ? s.color : "var(--color-muted-foreground)" }}
+        {props.lines.map((line) => {
+          const stats = props.statsByTaskId.get(line.key) ?? EMPTY_PROBE_TASK_STATS;
+          if (!interactive) {
+            return (
+              <div key={line.key} className="flex items-center gap-3 px-2 py-1">
+                <LegendItemBody line={line} stats={stats} hidden={false} />
+              </div>
+            );
+          }
+          const hidden = props.hiddenTaskIds.has(line.key);
+          return (
+            <LatencyLegendItem
+              key={line.key}
+              line={line}
+              stats={stats}
+              hidden={hidden}
+              soleVisible={!hidden && props.visibleCount === 1}
+              onIsolate={props.onIsolate}
+              onToggle={props.onToggle}
+              onHighlight={props.onHighlight}
+              onClearHighlight={props.onClearHighlight}
             />
-            <div>
-              <p className="text-muted-foreground text-xs font-medium">{s.label}</p>
-              {s.median !== null ? (
-                <div>
-                  <p className="text-muted-foreground/80 font-mono text-xs">
-                    {t("publicAgent.latency.statsMedian")}:{" "}
-                    <span style={{ color: s.color }}>{formatLatencyStat(s.median)}</span>
-                    {" / "}
-                    {t("publicAgent.latency.statsMin")}: {formatLatencyStat(s.min)}
-                    {" / "}
-                    {t("publicAgent.latency.statsMax")}: {formatLatencyStat(s.max)}
-                  </p>
-                  {(s.lossAvg !== null || s.jitterAvg !== null) && (
-                    <p className="text-muted-foreground/60 font-mono text-xs">
-                      {s.lossAvg !== null && (
-                        <>
-                          {t("publicAgent.latency.loss")}: {s.lossAvg.toFixed(1)}%
-                        </>
-                      )}
-                      {s.lossAvg !== null && s.jitterAvg !== null && " / "}
-                      {s.jitterAvg !== null && (
-                        <>
-                          {t("publicAgent.latency.jitter")}: {formatLatencyStat(s.jitterAvg)}
-                        </>
-                      )}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <p className="text-muted-foreground/60 font-mono text-xs">-</p>
-              )}
-            </div>
-          </button>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -228,15 +372,13 @@ export type LatencyCardProps = {
   probeLatestLoading: boolean;
   probeLatestError: Error | null;
   allProbeResults: PublicAgentProbeLatestResponse["results"];
-  latencyProbeResults: PublicAgentProbeLatestResponse["results"];
-  selectedProbeTaskIds: string[];
-  setSelectedProbeTaskIds: React.Dispatch<React.SetStateAction<string[]>>;
   latencyWindow: LatencyWindow;
   setLatencyWindow: React.Dispatch<React.SetStateAction<LatencyWindow>>;
   latencyFromMs: number;
   latencyToMs: number;
   latencySeriesByTaskId: ReadonlyMap<string, PublicProbeSeriesResponse>;
-  latencyLines: readonly TimeSeriesLineSpec[];
+  /** Every latency task in display order; the legend hides lines without dropping their data. */
+  latencyLines: readonly LatencyLineSpec[];
   latencyStatsByTaskId: ReadonlyMap<string, ProbeTaskStats>;
   latencySeriesLoading: boolean;
   firstProbeSeriesError: Error | null;
@@ -365,9 +507,6 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     probeLatestLoading,
     probeLatestError,
     allProbeResults,
-    latencyProbeResults,
-    selectedProbeTaskIds,
-    setSelectedProbeTaskIds,
     latencyWindow,
     setLatencyWindow,
     latencyFromMs,
@@ -379,18 +518,32 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     firstProbeSeriesError,
   } = props;
 
+  const [hiddenTaskIds, setHiddenTaskIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [highlightTaskId, setHighlightTaskId] = React.useState<string | null>(null);
+
+  const lineKeys = React.useMemo(() => latencyLines.map((line) => line.key), [latencyLines]);
+  const visibleLines = React.useMemo(
+    () => latencyLines.filter((line) => !hiddenTaskIds.has(line.key)),
+    [latencyLines, hiddenTaskIds],
+  );
+  const visibleKeys = React.useMemo(() => visibleLines.map((line) => line.key), [visibleLines]);
+  const highlightKey =
+    highlightTaskId !== null && visibleKeys.includes(highlightTaskId) ? highlightTaskId : null;
+
+  const isolateLine = (key: string) =>
+    setHiddenTaskIds((hidden) => isolateLatencyLine(hidden, lineKeys, key));
+  const toggleLine = (key: string) =>
+    setHiddenTaskIds((hidden) => toggleLatencyLine(hidden, lineKeys, key));
+  const showAllLines = () => setHiddenTaskIds(new Set());
+  const clearHighlight = (key: string) =>
+    setHighlightTaskId((current) => (current === key ? null : current));
+
   const latencyChartData = React.useMemo(
     () =>
-      buildLatencyChartRows(
-        selectedProbeTaskIds,
-        latencySeriesByTaskId,
-        latencyFromMs,
-        latencyToMs,
-        {
-          smooth,
-        },
-      ),
-    [selectedProbeTaskIds, latencySeriesByTaskId, latencyFromMs, latencyToMs, smooth],
+      buildLatencyChartRows(visibleKeys, latencySeriesByTaskId, latencyFromMs, latencyToMs, {
+        smooth,
+      }),
+    [visibleKeys, latencySeriesByTaskId, latencyFromMs, latencyToMs, smooth],
   );
 
   const renderContent = (): React.ReactNode => {
@@ -406,7 +559,7 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
     if (allProbeResults.length === 0) {
       return <ChartPlaceholder status="empty" message={t("publicAgent.latency.noTasks")} />;
     }
-    if (latencyProbeResults.length === 0) {
+    if (latencyLines.length === 0) {
       return <ChartPlaceholder status="empty" message={t("publicAgent.latency.noLatencyTasks")} />;
     }
     if (firstProbeSeriesError) {
@@ -417,13 +570,13 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
         />
       );
     }
-    if (selectedProbeTaskIds.length === 0) return <ChartPlaceholder status="empty" />;
     if (latencySeriesLoading) return <LatencyLoadingOverlay window={latencyWindow} />;
     if (latencyChartData.length === 0) return <ChartPlaceholder status="empty" />;
     return (
       <MemoLatencyLineChart
         data={latencyChartData}
-        lines={latencyLines}
+        lines={visibleLines}
+        highlightKey={highlightKey}
         fromMs={latencyFromMs}
         toMs={latencyToMs}
       />
@@ -459,13 +612,17 @@ export const LatencyCard = React.memo(function LatencyCard(props: LatencyCardPro
         {renderContent()}
       </div>
 
-      {/* Stats footer */}
-      {latencyProbeResults.length > 0 ? (
-        <LatencyStats
-          selectedProbeTaskIds={selectedProbeTaskIds}
-          setSelectedProbeTaskIds={setSelectedProbeTaskIds}
-          latencyProbeResults={latencyProbeResults}
+      {latencyLines.length > 0 ? (
+        <LatencyLegend
+          lines={latencyLines}
+          hiddenTaskIds={hiddenTaskIds}
+          visibleCount={visibleLines.length}
           statsByTaskId={latencyStatsByTaskId}
+          onIsolate={isolateLine}
+          onToggle={toggleLine}
+          onShowAll={showAllLines}
+          onHighlight={setHighlightTaskId}
+          onClearHighlight={clearHighlight}
         />
       ) : null}
     </div>

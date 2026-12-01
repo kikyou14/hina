@@ -26,14 +26,49 @@ export type LatencyQueryPolicy = {
   maxPoints: number;
 };
 
-export const PROBE_LINE_COLORS = [
-  "#10b981",
-  "#06b6d4",
-  "#f59e0b",
-  "#ef4444",
-  "#8b5cf6",
-  "#ec4899",
-] as const;
+export type ProbeLineStyle = {
+  stroke: string;
+  /** SVG dash pattern; undefined draws a solid line. */
+  dash: string | undefined;
+};
+
+export type LatencyLineSpec = ProbeLineStyle & { key: string; name: string };
+
+// Slots of the --probe-N palette in index.css, which holds the light and dark values.
+const PROBE_PALETTE_SIZE = 8;
+// A ninth hue would sit too close to one of the first eight, so later rounds reuse the palette
+// with a dash pattern as a second channel.
+const PROBE_LINE_DASHES = [undefined, "6 4"] as const;
+
+/** Style for the task at `index` in the task list, so hiding other tasks never repaints it. */
+export function getProbeLineStyle(index: number): ProbeLineStyle {
+  const slot = index % PROBE_PALETTE_SIZE;
+  const round = Math.floor(index / PROBE_PALETTE_SIZE) % PROBE_LINE_DASHES.length;
+  return { stroke: `var(--probe-${slot + 1})`, dash: PROBE_LINE_DASHES[round] };
+}
+
+/** Shows only `key`. Isolating the line already shown alone brings every line back. */
+export function isolateLatencyLine(
+  hidden: ReadonlySet<string>,
+  keys: readonly string[],
+  key: string,
+): ReadonlySet<string> {
+  const visible = keys.filter((k) => !hidden.has(k));
+  if (visible.length === 1 && visible[0] === key) return new Set();
+  return new Set(keys.filter((k) => k !== key));
+}
+
+/** Shows or hides `key`. Hiding the last visible line brings every line back, never an empty chart. */
+export function toggleLatencyLine(
+  hidden: ReadonlySet<string>,
+  keys: readonly string[],
+  key: string,
+): ReadonlySet<string> {
+  const next = new Set(hidden);
+  if (next.delete(key)) return next;
+  next.add(key);
+  return keys.every((k) => next.has(k)) ? new Set() : next;
+}
 
 export const EMPTY_PROBE_TASK_STATS: ProbeTaskStats = {
   median: null,

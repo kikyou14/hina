@@ -208,12 +208,11 @@ export function PublicAgentPage() {
               </div>
 
               <LatencyCard
+                // Hidden lines belong to one agent's tasks; start fresh on another agent.
+                key={agentId}
                 probeLatestLoading={probe.probeLatestLoading}
                 probeLatestError={probe.probeLatestError}
                 allProbeResults={probe.allProbeResults}
-                latencyProbeResults={probe.latencyProbeResults}
-                selectedProbeTaskIds={probe.selectedProbeTaskIds}
-                setSelectedProbeTaskIds={probe.setSelectedProbeTaskIds}
                 latencyWindow={probe.latencyWindow}
                 setLatencyWindow={probe.setLatencyWindow}
                 latencyFromMs={probe.latencyFromMs}

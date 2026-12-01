@@ -795,7 +795,13 @@
       "jitter": "Jitter",
       "statsMedian": "median",
       "statsMin": "min",
-      "statsMax": "max"
+      "statsMax": "max",
+      "legendHint": "Click a card to show only that line",
+      "visibleCount": "Showing {{visible}} of {{total}}",
+      "showAll": "Show all",
+      "showOnly": "Show only this line",
+      "showLine": "Show {{name}}",
+      "hideLine": "Hide {{name}}"
     },
     "traceroute": {
       "title": "Traceroute"

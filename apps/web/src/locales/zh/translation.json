@@ -795,7 +795,13 @@
       "jitter": "波动",
       "statsMedian": "中位数",
       "statsMin": "最小",
-      "statsMax": "最大"
+      "statsMax": "最大",
+      "legendHint": "点击卡片只看这一条",
+      "visibleCount": "显示 {{visible}}/{{total}} 条",
+      "showAll": "显示全部",
+      "showOnly": "只看这一条",
+      "showLine": "显示 {{name}}",
+      "hideLine": "隐藏 {{name}}"
     },
     "traceroute": {
       "title": "路由跟踪"

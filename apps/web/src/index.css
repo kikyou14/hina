@@ -162,6 +162,15 @@
   --chart-3: oklch(0.72 0.17 162);
   --chart-4: oklch(0.7 0.15 55);
   --chart-5: oklch(0.62 0.19 340);
+  /* Latency series: fixed order, validated for adjacent-pair and color-blind separation. */
+  --probe-1: #1baf7a;
+  --probe-2: #eb6834;
+  --probe-3: #2a78d6;
+  --probe-4: #e34948;
+  --probe-5: #6250d6;
+  --probe-6: #008300;
+  --probe-7: #e87ba4;
+  --probe-8: #eda100;
   --radius: 0.625rem;
   --sidebar: oklch(0.97 0.006 265);
   --sidebar-foreground: oklch(0.185 0.02 265);
@@ -197,6 +206,14 @@
   --chart-3: oklch(0.72 0.17 162);
   --chart-4: oklch(0.7 0.15 55);
   --chart-5: oklch(0.62 0.19 340);
+  --probe-1: #199e70;
+  --probe-2: #d95926;
+  --probe-3: #3987e5;
+  --probe-4: #e66767;
+  --probe-5: #9085e9;
+  --probe-6: #0ca30c;
+  --probe-7: #d55181;
+  --probe-8: #c98500;
   --sidebar: oklch(0.18 0.018 265);
   --sidebar-foreground: oklch(0.96 0.005 265);
   --sidebar-primary: oklch(0.55 0.15 265);
