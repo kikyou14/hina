@@ -20,7 +20,7 @@ hooks = [
     id = "oxfmt",
     name = "oxfmt",
     language = "system",
-    entry = "bunx oxfmt@latest --check",
+    entry = "bunx oxfmt --check",
     pass_filenames = false,
     types_or = ["javascript", "jsx", "ts", "tsx", "json"],
   },

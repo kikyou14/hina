@@ -27,16 +27,16 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "check": "bun run typecheck && bun run lint",
-    "format": "bunx oxfmt@latest",
-    "format:check": "bunx oxfmt@latest --check",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "bun run test:server && bun run test:web",
     "test:server": "bun run --cwd apps/server --env-file ../../.env --env-file ../../.env.development --env-file ../../.env.local test",
     "test:web": "bun run --cwd apps/web test",
     "cli": "bun run --cwd apps/server --env-file ../../.env --env-file ../../.env.development --env-file ../../.env.local cli"
   },
   "devDependencies": {
-    "oxfmt": "^0.41.0",
-    "oxlint": "^1.60.0",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
     "typescript": "~5.9.3"
   }
 }
